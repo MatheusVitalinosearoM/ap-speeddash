@@ -1,0 +1,47 @@
+# Builds an unsigned iPhone app (.ipa) on a macOS runner.
+# The .ipa is then signed and installed from Windows/WSL with `xtool install`.
+#
+# Runs on demand (Actions tab > "iOS IPA" > Run workflow) or when a tag like v1.7.0
+# is pushed, to save the macOS minutes of the free GitHub plan.
+name: iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.4
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Tests
+        run: flutter test
+
+      - name: Build (no code signing; xtool signs on install)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
+          zip -qry "AP-SpeedDash-$VERSION-unsigned.ipa" Payload
+          ls -la *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AP-SpeedDash-ios
+          path: '*.ipa'
+          retention-days: 14

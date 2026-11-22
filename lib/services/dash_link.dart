@@ -1,0 +1,516 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'ble_uart.dart';
+import 'hud_library.dart';
+
+export 'ble_uart.dart' show DashDevice;
+
+/// Keys of the FuelTech CAN fields in a DATA line, in order, starting at field 6.
+/// Must match sendTelemetry() in the ESP32 firmware.
+const canDataKeys = [
+  'map', 'oil', 'fuel', 'batt', 'lambda', 'gear', 'speed', 'ign', 'airT', 'oilT',
+  'injA', 'dutyA', 'egt', 'water', 'brake', 'flow', 'transT', 'twoStep', 'cut', 'fan',
+];
+
+/// Live engine values reported by the ESP32 ("DATA" lines).
+class EngineData {
+  final int rpm;
+  final double tps;
+  final double temp;
+
+  /// FuelTech CAN extras by key (see [canDataKeys]); only the ones the ECU sends.
+  final Map<String, double> can;
+
+  const EngineData({this.rpm = 0, this.tps = 0, this.temp = 0, this.can = const {}});
+
+  double? operator [](String key) => can[key];
+
+  double? get map => can['map'];
+  double? get oilPress => can['oil'];
+  double? get fuelPress => can['fuel'];
+  double? get battery => can['batt'];
+  double? get lambda => can['lambda'];
+
+  bool get hasCanExtras => can.isNotEmpty;
+}
+
+/// Dashboard settings mirrored from the ESP32 ("STATUS" line).
+class DashConfig {
+  int rpmLimit = 6500;
+  int rpmMax = 8000;
+  int tempAlert = 100;
+  String video = 'NTSC';
+  bool demo = false; // the ESP32 boots in FT mode; DEMO only when the user turns it on
+  int hud = 0; // HUD layout id on the car screen
+  String accent = 'ciano'; // HUD accent color name
+  String? hudSpec; // custom HUD layout read from the ESP32 ("HUDC," line)
+}
+
+enum LinkState { idle, connecting, connected, error }
+
+enum LogDir { tx, rx, info }
+
+class LogLine {
+  final DateTime time;
+  final LogDir dir;
+  final String text;
+  LogLine(this.dir, this.text) : time = DateTime.now();
+}
+
+/// Owns the Bluetooth Classic (SPP) link with the ESP32 and the protocol:
+///
+///   phone -> ESP32 : text commands ending in '\n' (e.g. "/v 3500 40 92")
+///   ESP32 -> phone : HELLO,... | `DATA,<s>,<rpm>,<tps>,<temp>,<fonte>` | STATUS,k=v,...
+///                    | OK ... | ERR ... | CALC,... | SOMA,... | ECHO,...
+class DashLink extends ChangeNotifier {
+  DashLink._();
+  static final DashLink instance = DashLink._();
+
+  final FlutterClassicBluetooth _bt = FlutterClassicBluetooth();
+  BtcConnection? _conn;
+  StreamSubscription<String>? _lineSub;
+  StreamSubscription<BtcConnectionState>? _stateSub;
+  Timer? _liveTimer;
+
+  LinkState state = LinkState.idle;
+  String? lastError;
+  String? deviceName;
+  String? deviceAddress;
+
+  EngineData engine = const EngineData();
+  final DashConfig config = DashConfig();
+  DateTime? _lastData;
+  bool _wasLive = false;
+
+  /// Terminal history: fixed-size ring (oldest lines are dropped in O(1)).
+  final ListQueue<LogLine> log = ListQueue<LogLine>();
+  static const _maxLog = 200;
+
+  /// Bumped on every log change. The Terminal listens to this instead of the whole
+  /// link, so telemetry does not rebuild the console (and vice-versa).
+  final ValueNotifier<int> logVersion = ValueNotifier<int>(0);
+
+  /// DATA lines arrive 5x per second; they only go to the log while the Terminal
+  /// "DATA" filter is on, so the history is not flooded with telemetry.
+  bool logDataLines = false;
+
+  // App preferences
+  bool autoConnect = true;
+  int telemetryMs = 200;
+  String? savedAddress;
+  String? savedName;
+
+  bool get isConnected => state == LinkState.connected;
+
+  /// True while DATA lines keep arriving (last one < 2 s ago).
+  bool get isLive =>
+      isConnected && _lastData != null && DateTime.now().difference(_lastData!) < const Duration(seconds: 2);
+
+  // ---------------------------------------------------------------- setup
+  Future<void> init() async {
+    final p = await SharedPreferences.getInstance();
+    autoConnect = p.getBool('autoConnect') ?? true;
+    telemetryMs = p.getInt('telemetryMs') ?? 200;
+    savedAddress = p.getString('deviceAddress');
+    savedName = p.getString('deviceName');
+
+    // Re-evaluate the "live" chip once per second, but only rebuild when it flips.
+    _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final live = isLive;
+      if (live != _wasLive) {
+        _wasLive = live;
+        notifyListeners();
+      }
+    });
+
+    if (autoConnect && savedAddress != null) {
+      unawaited(connect(savedAddress!, savedName ?? 'ESP32'));
+    }
+  }
+
+  // ------------------------------------------------------------ transport
+  /// iPhone: BLE (Nordic UART). Android: Bluetooth Classic SPP (as before).
+  /// iOS does not allow Classic serial to accessories without Apple MFi hardware.
+  static bool get useBle => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  BleUart? _ble;
+  StreamSubscription<String>? _bleLineSub;
+
+  /// Ask for Bluetooth permission and make sure the adapter is on.
+  Future<bool> ensureReady() async {
+    if (useBle) {
+      try {
+        if (!await BleUart.isSupported) {
+          _fail('Este aparelho não tem Bluetooth LE.');
+          return false;
+        }
+        if (!await BleUart.adapterOn()) {
+          _fail('Ligue o Bluetooth e permita o acesso do AP SpeedDash em Ajustes.');
+          return false;
+        }
+        return true;
+      } catch (e) {
+        _fail('Bluetooth indisponível: ${_short(e)}');
+        return false;
+      }
+    }
+    try {
+      if (!await _bt.isSupported()) {
+        _fail('Este aparelho não tem Bluetooth Classic.');
+        return false;
+      }
+      // connect() cancels any running discovery first, which on Android 12+ needs
+      // BLUETOOTH_SCAN as well as BLUETOOTH_CONNECT ("Nearby devices" covers both).
+      final perm = await _bt.requestPermissions(permissions: {BtcPermission.scan, BtcPermission.connect});
+      if (perm != BtcPermissionStatus.granted && perm != BtcPermissionStatus.notRequired) {
+        _fail(perm == BtcPermissionStatus.permanentlyDenied
+            ? 'Permissão de Bluetooth negada. Libere em Ajustes do app.'
+            : 'Permissão de Bluetooth necessária.');
+        return false;
+      }
+      if (!await _bt.isEnabled()) {
+        final on = await _bt.enableBluetooth();
+        if (!on) {
+          _fail('Ligue o Bluetooth para continuar.');
+          return false;
+        }
+      }
+      return true;
+    } catch (e) {
+      _fail('Bluetooth indisponível: $e');
+      return false;
+    }
+  }
+
+  Future<void> openAppSettings() => _bt.openAppSettings();
+
+  /// Paired (bonded) devices, ESP32 first. On iPhone (BLE) there is no pairing:
+  /// this runs a short scan for the ESP32 instead. On failure returns [] and sets [lastError].
+  Future<List<DashDevice>> pairedDevices() async {
+    if (useBle) return scanDevices();
+    if (!await ensureReady()) return [];
+    try {
+      final list = await _bt.getPairedDevices();
+      _addLog(LogDir.info, 'Pareados encontrados: ${list.length}');
+      return _sortEspFirst(list.map((d) => DashDevice(d.displayName, d.address)).toList());
+    } catch (e) {
+      _fail('Erro ao listar pareados: ${_short(e)}');
+      return [];
+    }
+  }
+
+  /// Active scan for nearby devices (needs the "Nearby devices" permission).
+  Future<List<DashDevice>> scanDevices() async {
+    if (useBle) {
+      if (!await ensureReady()) return [];
+      try {
+        final list = await BleUart.scan();
+        _addLog(LogDir.info, 'Busca BLE encontrou: ${list.length}');
+        return _sortEspFirst(list);
+      } catch (e) {
+        _fail('Erro na busca BLE: ${_short(e)}');
+        return [];
+      }
+    }
+    try {
+      final perm = await _bt.requestPermissions(permissions: {BtcPermission.scan, BtcPermission.connect});
+      if (perm != BtcPermissionStatus.granted && perm != BtcPermissionStatus.notRequired) {
+        _fail('Permissão "Dispositivos próximos" negada.');
+        return [];
+      }
+      if (!await ensureReady()) return [];
+      final list = await _bt.scan(timeout: const Duration(seconds: 10));
+      _addLog(LogDir.info, 'Busca encontrou: ${list.length}');
+      return _sortEspFirst(list.map((d) => DashDevice(d.displayName, d.address)).toList());
+    } catch (e) {
+      _fail('Erro na busca: ${_short(e)}');
+      return [];
+    }
+  }
+
+  List<DashDevice> _sortEspFirst(List<DashDevice> list) {
+    list.sort((a, b) {
+      final ea = a.displayName.toUpperCase().contains('ESP32') ? 0 : 1;
+      final eb = b.displayName.toUpperCase().contains('ESP32') ? 0 : 1;
+      return ea != eb ? ea - eb : a.displayName.compareTo(b.displayName);
+    });
+    return list;
+  }
+
+  // ----------------------------------------------------------- connection
+  Future<void> connect(String address, String name) async {
+    if (state == LinkState.connecting) return;
+    await disconnect(silent: true);
+
+    state = LinkState.connecting;
+    lastError = null;
+    deviceName = name;
+    deviceAddress = address;
+    _addLog(LogDir.info, 'Conectando a $name ($address)...');
+    notifyListeners();
+
+    if (!await ensureReady()) return;
+
+    try {
+      if (useBle) {
+        final ble = BleUart();
+        await ble.connect(address);
+        _ble = ble;
+        _bleLineSub = ble.lines.listen(_onLine);
+        ble.onDropped = _onDropped;
+      } else {
+        final conn = await _bt.connect(address: address, timeout: const Duration(seconds: 12));
+        _conn = conn;
+        _lineSub = conn.input.lines().listen(
+              _onLine,
+              onError: (Object e) => _onDropped('Erro na conexão: $e'),
+              onDone: () => _onDropped('Conexão encerrada pela Dash.'),
+            );
+        _stateSub = conn.stateStream.listen((s) {
+          if (s == BtcConnectionState.disconnected) _onDropped('Dash desconectada.');
+        });
+      }
+
+      state = LinkState.connected;
+      _addLog(LogDir.info, 'Conectado a $name.');
+      final p = await SharedPreferences.getInstance();
+      await p.setString('deviceAddress', address);
+      await p.setString('deviceName', name);
+      savedAddress = address;
+      savedName = name;
+      notifyListeners();
+
+      // Sync: faster telemetry for smooth gauges, then read current settings.
+      await send('/rate $telemetryMs');
+      await send('/status');
+      await send('/hudc');
+    } catch (e) {
+      _conn = null;
+      await _ble?.disconnect();
+      _ble = null;
+      _fail('Não foi possível conectar: ${_short(e)}');
+    }
+  }
+
+  Future<void> disconnect({bool silent = false}) async {
+    final ble = _ble;
+    _ble = null;
+    await _bleLineSub?.cancel();
+    _bleLineSub = null;
+    if (ble != null) {
+      await ble.disconnect();
+      if (!silent) _addLog(LogDir.info, 'Desconectado.');
+    }
+    final conn = _conn;
+    _conn = null;
+    await _lineSub?.cancel();
+    await _stateSub?.cancel();
+    _lineSub = null;
+    _stateSub = null;
+    if (conn != null) {
+      try {
+        await conn.close();
+      } catch (_) {}
+      conn.dispose();
+      if (!silent) _addLog(LogDir.info, 'Desconectado.');
+    }
+    if (!silent) {
+      state = LinkState.idle;
+      _lastData = null;
+      notifyListeners();
+    }
+  }
+
+  void _onDropped(String why) {
+    if (_conn == null && _ble == null) return;
+    _addLog(LogDir.info, why);
+    disconnect(silent: true);
+    state = LinkState.idle;
+    _lastData = null;
+    notifyListeners();
+  }
+
+  void _fail(String msg) {
+    lastError = msg;
+    state = LinkState.error;
+    _addLog(LogDir.info, msg);
+    notifyListeners();
+  }
+
+  String _short(Object e) {
+    final s = e.toString();
+    return s.length > 120 ? '${s.substring(0, 120)}…' : s;
+  }
+
+  // ------------------------------------------------------------- protocol
+  Future<void> send(String command) async {
+    final conn = _conn, ble = _ble;
+    if ((conn == null && ble == null) || !isConnected) {
+      _addLog(LogDir.info, 'Sem conexão: "$command" não enviado.');
+      notifyListeners();
+      return;
+    }
+    try {
+      if (ble != null) {
+        await ble.writeLine(command);
+      } else {
+        await conn!.output.writeLine(command, newline: '\n');
+      }
+      _addLog(LogDir.tx, command);
+    } catch (e) {
+      _addLog(LogDir.info, 'Falha ao enviar: ${_short(e)}');
+    }
+    notifyListeners();
+  }
+
+  void _onLine(String raw) {
+    final line = raw.trim();
+    if (line.isEmpty) return;
+
+    if (line.startsWith('DATA,')) {
+      _parseData(line);
+      _addLog(LogDir.rx, line, isData: true);
+    } else if (line.startsWith('STATUS,')) {
+      _parseStatus(line);
+      _addLog(LogDir.rx, line);
+    } else if (line.startsWith('HUDC,')) {
+      config.hudSpec = line.substring(5);
+      HudLibrary.instance.importFromDvd(config.hudSpec!);
+      _addLog(LogDir.rx, line);
+    } else {
+      if (line.startsWith('OK modo DEMO')) {
+        config.demo = true;
+        source = 'DEMO';
+      }
+      if (line.startsWith('OK modo FT')) {
+        config.demo = false;
+        source = 'SEM FT';
+      }
+      // "OK hud 3 barras" / "OK cor laranja"
+      final hud = RegExp(r'^OK hud (\d)').firstMatch(line);
+      if (hud != null) config.hud = int.parse(hud.group(1)!);
+      if (line.startsWith('OK cor ')) config.accent = line.substring(7).trim();
+      _addLog(LogDir.rx, line);
+    }
+    notifyListeners();
+  }
+
+  /// Data mode reported by the ESP32: FT (FuelTech sending), SEM FT (FT mode but no
+  /// CAN data, values are zero) or DEMO (simulation chosen by the user).
+  String source = 'SEM FT';
+
+  /// Switch between DEMO and FT mode on the ESP32.
+  Future<void> setDemo(bool on) => send(on ? '/demo on' : '/demo off');
+  bool get fromFuelTech => source == 'FT';
+
+  // DATA,<uptime_s>,<rpm>,<tps>,<temp>,<fonte>[,<map>,<oil>,<fuel>,<batt>,<lambda>,<gear>,<speed>,<ign>,<air>,<oilT>]
+  void _parseData(String line) {
+    final f = line.split(',');
+    if (f.length < 5) return;
+    final can = <String, double>{};
+    for (var i = 0; i < canDataKeys.length && 6 + i < f.length; i++) {
+      final v = double.tryParse(f[6 + i]);
+      if (v != null) can[canDataKeys[i]] = v;
+    }
+    engine = EngineData(
+      rpm: int.tryParse(f[2]) ?? engine.rpm,
+      tps: double.tryParse(f[3]) ?? engine.tps,
+      temp: double.tryParse(f[4]) ?? engine.temp,
+      can: can,
+    );
+    if (f.length >= 6) {
+      source = f[5].trim();
+      config.demo = source == 'DEMO';
+    }
+    _lastData = DateTime.now();
+  }
+
+  // STATUS,uptime=12s,rx=3,fonte=DEMO,video=NTSC,lim=6500,max=8000,talerta=100,...
+  void _parseStatus(String line) {
+    for (final part in line.substring(7).split(',')) {
+      final i = part.indexOf('=');
+      if (i <= 0) continue;
+      final k = part.substring(0, i).trim();
+      final v = part.substring(i + 1).trim();
+      switch (k) {
+        case 'fonte':
+          config.demo = v == 'DEMO';
+          source = v;
+        case 'video':
+          config.video = v;
+        case 'lim':
+          config.rpmLimit = int.tryParse(v) ?? config.rpmLimit;
+        case 'max':
+          config.rpmMax = int.tryParse(v) ?? config.rpmMax;
+        case 'talerta':
+          config.tempAlert = int.tryParse(v) ?? config.tempAlert;
+        case 'hud':
+          config.hud = int.tryParse(v) ?? config.hud;
+        case 'cor':
+          config.accent = v;
+      }
+    }
+  }
+
+  void _addLog(LogDir dir, String text, {bool isData = false}) {
+    if (isData && !logDataLines) return;
+    log.addLast(LogLine(dir, text));
+    while (log.length > _maxLog) {
+      log.removeFirst();
+    }
+    logVersion.value++;
+  }
+
+  // ------------------------------------------------------ app preferences
+  Future<void> setAutoConnect(bool v) async {
+    autoConnect = v;
+    (await SharedPreferences.getInstance()).setBool('autoConnect', v);
+    notifyListeners();
+  }
+
+  Future<void> setTelemetryMs(int ms) async {
+    telemetryMs = ms;
+    (await SharedPreferences.getInstance()).setInt('telemetryMs', ms);
+    if (isConnected) await send('/rate $ms');
+    notifyListeners();
+  }
+
+  Future<void> forgetDevice() async {
+    await disconnect();
+    final p = await SharedPreferences.getInstance();
+    await p.remove('deviceAddress');
+    await p.remove('deviceName');
+    savedAddress = null;
+    savedName = null;
+    notifyListeners();
+  }
+
+  Future<void> resetApp() async {
+    await disconnect();
+    final p = await SharedPreferences.getInstance();
+    await p.clear();
+    autoConnect = true;
+    telemetryMs = 200;
+    savedAddress = null;
+    savedName = null;
+    log.clear();
+    logVersion.value++;
+    notifyListeners();
+  }
+
+  void clearLog() {
+    log.clear();
+    logVersion.value++;
+  }
+
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    disconnect(silent: true);
+    super.dispose();
+  }
+}
