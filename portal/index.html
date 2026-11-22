@@ -274,7 +274,7 @@ function onFrame(line) {
   e.times.push(now); if (e.times.length > 50) e.times.shift();
   if (!ext && id === 0x300 && dlc === 7 && data[0] === 0x6F) {
     $("vRpm").textContent = data[5] | (data[6] << 8);
-    $("vTps").textContent = (data[4] / 2).toFixed(1) + "%";
+    $("vTps").textContent = ((data[3] | (data[4] << 8)) / 512).toFixed(2) + "%";   // TPS = [3..4] LE / 512
     $("vFt300").textContent = "respondendo"; $("vFt300").style.color = "var(--green)";
     e.lastFt300 = now;
   }
@@ -283,7 +283,7 @@ function onFrame(line) {
 
 function decode(e) {
   if (!e.ext && e.id === 0x300 && e.data[0] === 0x6F)
-    return `FT300 · RPM ${e.data[5] | (e.data[6] << 8)} · TPS ${(e.data[4] / 2).toFixed(1)}%`;
+    return `FT300 · RPM ${e.data[5] | (e.data[6] << 8)} · TPS ${((e.data[3] | (e.data[4] << 8)) / 512).toFixed(2)}%`;
   if (!e.ext && e.id === 0x7B0) return "pedido à FT300";
   if (e.ext) {
     const prod = (e.id >> 14) & 0x7fff, field = (e.id >> 11) & 7, msg = e.id & 0x7ff;

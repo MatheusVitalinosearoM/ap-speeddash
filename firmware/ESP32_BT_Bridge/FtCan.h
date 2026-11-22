@@ -267,10 +267,12 @@ private:
       for (uint8_t i = 0; i < len && p < (int)sizeof line - 3; i++) p += snprintf(line + p, sizeof line - p, "%02X", d[i]);
       Serial.println(line);
     }
-    // FT300 live data (standard ID 0x300, 7 bytes): RPM [5..6] little-endian, TPS [4] / 2
+    // FT300 live data (standard ID 0x300, 7 bytes): RPM [5..6] little-endian;
+    // TPS = [3..4] little-endian / 512 (bench-validated 0/25/25.5/50/75/100 %, R2 0.99998,
+    // 100 % = 0xC800). [4]/2 alone is the same value rounded to 0.5 % (what the FT shows).
     if (!ext && id == 0x300 && len == 7 && d[0] == 0x6F) {
       ft300Rpm = (uint16_t)d[5] | ((uint16_t)d[6] << 8);
-      ft300Tps = d[4] / 2.0f;
+      ft300Tps = ((uint16_t)d[3] | ((uint16_t)d[4] << 8)) / 512.0f;
       lastFt300Ms = millis();
       return;
     }
