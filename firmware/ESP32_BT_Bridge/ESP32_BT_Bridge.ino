@@ -21,7 +21,6 @@
 */
 
 #include "BluetoothSerial.h"
-#include <BLE.h>
 #include <Preferences.h>
 #include "Dashboard.h"
 #include "FtCan.h"
@@ -36,15 +35,14 @@ const uint32_t SERIAL_BAUD = 115200;
 const uint32_t DASH_PERIOD = 40;           // ms between dashboard refreshes (25 Hz)
 
 // ---------- State ----------
-BluetoothSerial SerialBT;     // Bluetooth Classic SPP: Android
-BLEStream       bleSerial;    // BLE Nordic UART Service: iPhone (and any BLE app)
+BluetoothSerial SerialBT;     // Bluetooth Classic SPP (Android)
 
-// Same text protocol on both links: commands in, replies/telemetry out.
-bool phoneConnected() { return SerialBT.hasClient() || bleSerial.isConnected(); }
+// BLE for iPhone was removed: running BLE next to Classic broke Android pairing
+// ("PIN incorreto"). Classic only, as in the versions that worked.
+bool phoneConnected() { return SerialBT.hasClient(); }
 
 void phonePrintln(const char *line) {
   if (SerialBT.hasClient()) SerialBT.println(line);
-  if (bleSerial.isConnected()) bleSerial.println(line);
 }
 Preferences     prefs;
 
@@ -567,14 +565,6 @@ void setup() {
   Serial.printf("[BT] ready as '%s' (%s). Pair on Android.\n",
                 BT_NAME, SerialBT.getAddress().toString(true).c_str());
 
-  // BLE (iPhone): Nordic UART Service, same name, no pairing needed
-  bleSerial.onConnect([](const BLEConnInfo &) { connEvent = true; });
-  bleSerial.onDisconnect([](const BLEConnInfo &, uint8_t) { disconnEvent = true; });
-  BTStatus ble = bleSerial.begin(BT_NAME);
-  if (ble) Serial.println("[BLE] UART service ready (Nordic UART) for iPhone");
-  else     Serial.printf("[BLE] init failed: %s\n", ble.toString());
-  Serial.printf("[BT] free heap after Classic + BLE: %u bytes\n", ESP.getFreeHeap());
-
   if (ftcan.begin()) Serial.println("[CAN] MCP2515 ok, 1 Mbps, aguardando FuelTech (FTCAN 2.0)");
   else               Serial.println("[CAN] MCP2515 nao encontrado (CS=5 INT=27) - painel segue em DEMO/CEL");
 
@@ -603,18 +593,6 @@ void loop() {
       rxBuffer = "";
     } else if (rxBuffer.length() < 400) {   // room for a 10-widget /hudc spec
       rxBuffer += c;
-    }
-  }
-
-  // BLE (iPhone) -> ESP32, same line protocol
-  static String bleBuffer;
-  while (bleSerial.available()) {
-    char c = (char)bleSerial.read();
-    if (c == '\n' || c == '\r') {
-      if (bleBuffer.length()) handleLine(bleBuffer);
-      bleBuffer = "";
-    } else if (bleBuffer.length() < 400) {
-      bleBuffer += c;
     }
   }
 
