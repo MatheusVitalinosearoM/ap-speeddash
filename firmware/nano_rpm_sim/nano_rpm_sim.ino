@@ -8,7 +8,7 @@
 
   WIRING
     D2  -> FT300 RPM signal input (shielded wire, "Sinal de Rotacao")
-    GND -> FT300 signal ground (common ground is mandatory)
+    GND -> FT300 battery negative (black wire, pin 19) - common ground is mandatory
     D3  -> optional phase/cam signal: 1 pulse every 2 revolutions (sequential setups)
     D13 -> on-board LED, blinks once per revolution
     Push buttons (each one between the pin and GND, no resistor needed - internal pull-up):
@@ -16,11 +16,27 @@
     D5  -> [-]      -100 rpm  (hold: repeats, -500 rpm steps after 1 s)
     D6  -> [LIGA]   start / stop the signal (starts at the last RPM, 1000 the first time)
     D7  -> [PRESET] jump to the next preset: 1000, 2000, 3000, 4000, 5000, 6000, 7000
+                    HOLD [PRESET] 2 s: invert the signal polarity (saved, LED blinks 3x)
 
   FT300 SETUP (bench)
-    Trigger: roda fonica 60-2, sensor tipo HALL (5 V square wave; an inductive/VR
-    input setting may not read it). Keep injector and coil outputs DISCONNECTED or
+    Ignicao com Roda Fonica, roda 60-2, Sensor de Fase "Nao utilizado",
+    Modo de ignicao "Centelha perdida". Keep injector and coil outputs DISCONNECTED or
     disabled while testing - the ECU will fire them at the simulated RPM.
+
+    Sensor de rotacao = HALL     -> D2 straight to the RPM input (0/5 V square wave).
+    Sensor de rotacao = INDUTIVO -> the inductive (VR) input looks for the signal crossing
+    ZERO volts, which a 0/5 V wave never does. Make it swing +/- with an AC coupling:
+
+        D2 ---||--------+---- FT300 RPM input (center wire of the shielded cable)
+             1 uF       |
+          (ceramic or   10k
+           polyester)   |
+        GND ------------+---- FT300 battery negative (black wire, pin 19)
+
+      1 uF x 10k = 10 ms, so the square wave keeps its shape (about +/-2.5 V around 0 V)
+      down to ~100 rpm. Shield of the RPM cable stays isolated (FT300 manual).
+      If the RPM shows but is unstable, send 'i' (invert): VR inputs trigger on one
+      specific zero crossing.
 
   SERIAL COMMANDS (optional, 115200 baud, Serial Monitor with "Newline")
     r3000   set RPM and start (100 .. 12000)
@@ -31,6 +47,9 @@
 */
 
 #include <Arduino.h>
+#include <EEPROM.h>
+
+const int EE_INVERTED = 0;   // EEPROM byte: 1 = output inverted (survives power off)
 
 // ---------- Settings ----------
 const uint8_t  PIN_CRANK = 2;      // PD2
@@ -197,6 +216,14 @@ struct Button {
 };
 Button bUp(PIN_UP), bDown(PIN_DOWN), bStart(PIN_START), bPreset(PIN_PRESET);
 
+void toggleInverted() {
+  inverted = !inverted;
+  EEPROM.update(EE_INVERTED, inverted ? 1 : 0);
+  // feedback: 3 quick LED blinks (the LED also blinks per revolution when running)
+  for (uint8_t k = 0; k < 6; k++) { PINB = _BV(PB5); delay(120); }
+  printStatus();
+}
+
 void changeRpm(int delta) {
   long v = (long)fixedRpm + delta;
   if (delta > 0 && v % 100) v = v - (v % 100);    // keep round numbers after a big step
@@ -212,6 +239,14 @@ void serviceButtons() {
     mode = (mode == MODE_STOP) ? MODE_FIXED : MODE_STOP;
     printStatus();
   }
+  // hold [PRESET] for 2 s: invert polarity (for the VR/inductive input), saved in EEPROM
+  static bool invertDone = false;
+  if (bPreset.down && millis() - bPreset.pressedMs > 2000 && !invertDone) {
+    invertDone = true;
+    toggleInverted();
+  }
+  if (!bPreset.down) invertDone = false;
+
   if (bPreset.pressed(false, longHold)) {
     fixedRpm = PRESETS[presetIx];
     presetIx = (presetIx + 1) % (sizeof(PRESETS) / sizeof(PRESETS[0]));
@@ -231,7 +266,7 @@ void handleCommand(String c) {
     mode = MODE_FIXED;
   } else if (k == 's') mode = MODE_SWEEP;
   else if (k == '0') mode = MODE_STOP;
-  else if (k == 'i') inverted = !inverted;
+  else if (k == 'i') { toggleInverted(); return; }
   else if (k != '?') { Serial.println(F("comandos: r3000 | s | 0 | i | ?")); return; }
   printStatus();
 }
@@ -246,6 +281,8 @@ void setup() {
   pinMode(PIN_DOWN, INPUT_PULLUP);
   pinMode(PIN_START, INPUT_PULLUP);
   pinMode(PIN_PRESET, INPUT_PULLUP);
+  inverted = EEPROM.read(EE_INVERTED) == 1;
+  writeCrank(false);
   Serial.begin(115200);
   Serial.println(F("Simulador 60-2 para FT300 - botoes: D4 [+]  D5 [-]  D6 [LIGA]  D7 [PRESET]"));
   printStatus();
