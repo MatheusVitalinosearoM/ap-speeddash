@@ -107,14 +107,36 @@ public:
   uint32_t frames = 0, framesFt = 0, measures = 0, segErrors = 0;
   uint32_t lastFrameMs = 0, lastEcuMs = 0;
   uint32_t lastId = 0;
-  bool     rawLog = false;                      // print every frame on Serial (debug)
+  bool     rawLog = false;                      // print every frame on Serial (sniffer / CAN portal)
+  bool     listenOnly = false;                  // MCP2515 listen-only: never transmits or ACKs
+  uint16_t kbps = 1000;
 
-  bool begin() {
+  // FT300 (request/response, 250 kbit/s, 11-bit IDs) - see AP_Motorsport FT300 CAN notes:
+  // request 0x7B0 [2F 10 02] -> response 0x300 [6F 10 00 b3 b4 rpmL rpmH]
+  uint16_t ft300Rpm = 0;
+  float    ft300Tps = 0;
+  uint32_t lastFt300Ms = 0;
+  bool ft300Live() const { return ready && lastFt300Ms && millis() - lastFt300Ms < 1500; }
+
+  // speed: 125 | 250 | 500 | 1000 kbit/s. listen: listen-only (sniffer, no transmit).
+  bool begin(uint16_t speedKbps = 1000, bool listen = false) {
     pinMode(CAN_PIN_INT, INPUT);
     SPI.begin(CAN_PIN_SCK, CAN_PIN_MISO, CAN_PIN_MOSI, CAN_PIN_CS);
-    ready = (mcp.begin(MCP_ANY, CAN_1000KBPS, MCP2515_CRYSTAL) == CAN_OK);
-    if (ready) mcp.setMode(MCP_NORMAL);
+    uint8_t sp = speedKbps == 125 ? CAN_125KBPS : speedKbps == 250 ? CAN_250KBPS
+               : speedKbps == 500 ? CAN_500KBPS : CAN_1000KBPS;
+    ready = (mcp.begin(MCP_ANY, sp, MCP2515_CRYSTAL) == CAN_OK);
+    if (ready) mcp.setMode(listen ? MCP_LISTENONLY : MCP_NORMAL);
+    kbps = speedKbps;
+    listenOnly = listen;
     return ready;
+  }
+
+  // Transmit one frame (refused in listen-only mode). Returns true when queued.
+  bool send(uint32_t id, bool ext, uint8_t len, const uint8_t *data) {
+    if (!ready || listenOnly || len > 8) return false;
+    uint8_t buf[8];
+    memcpy(buf, data, len);
+    return mcp.sendMsgBuf(id, ext ? 1 : 0, len, buf) == CAN_OK;
   }
 
   // Drain pending frames (bounded so video and Bluetooth keep running). Call every loop.
@@ -239,9 +261,18 @@ private:
     lastFrameMs = millis();
     lastId = id;
     if (rawLog) {
-      Serial.printf("[CAN] %08lX %u:", id, len);
-      for (uint8_t i = 0; i < len; i++) Serial.printf(" %02X", d[i]);
-      Serial.println();
+      // Compact line for the CAN portal: F,<ms>,<id hex>,<ext>,<dlc>,<data hex>
+      char line[48];
+      int p = snprintf(line, sizeof line, "F,%lu,%lX,%u,%u,", (unsigned long)millis(), id, ext ? 1 : 0, len);
+      for (uint8_t i = 0; i < len && p < (int)sizeof line - 3; i++) p += snprintf(line + p, sizeof line - p, "%02X", d[i]);
+      Serial.println(line);
+    }
+    // FT300 live data (standard ID 0x300, 7 bytes): RPM [5..6] little-endian, TPS [4] / 2
+    if (!ext && id == 0x300 && len == 7 && d[0] == 0x6F) {
+      ft300Rpm = (uint16_t)d[5] | ((uint16_t)d[6] << 8);
+      ft300Tps = d[4] / 2.0f;
+      lastFt300Ms = millis();
+      return;
     }
     if (!ext || len == 0) return;               // FTCAN uses 29-bit IDs only
 

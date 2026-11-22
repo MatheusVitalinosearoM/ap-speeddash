@@ -31,7 +31,7 @@
 
 // ---------- Settings ----------
 const char    *BT_NAME     = "ESP32-FT";   // name shown on the phone
-const uint32_t SERIAL_BAUD = 115200;
+const uint32_t SERIAL_BAUD = 921600;   // fast enough to stream raw CAN frames to the portal
 const uint32_t DASH_PERIOD = 40;           // ms between dashboard refreshes (25 Hz)
 
 // ---------- State ----------
@@ -141,7 +141,7 @@ void updateFromCan() {
 // DEMO | FT (FuelTech sending) | SEM FT (FT mode, no data: values are zero)
 const char *sourceName() {
   if (demoMode) return "DEMO";
-  return ftcan.ecuLive() ? "FT" : "SEM FT";
+  return (ftcan.ecuLive() || ftcan.ft300Live()) ? "FT" : "SEM FT";
 }
 
 // Simulated values for the extra channels in DEMO mode (so a custom HUD can be previewed).
@@ -186,9 +186,41 @@ bool hudValue(uint8_t ch, float &v) {
 
 // Pick the values shown on the TV / sent to the phone for the current mode.
 void updateEngine() {
-  if (demoMode)              updateDemo();
-  else if (ftcan.ecuLive())  updateFromCan();
-  else                       engine = EngineData();   // no FuelTech data: zeros
+  if (demoMode)                updateDemo();
+  else if (ftcan.ecuLive())    updateFromCan();
+  else if (ftcan.ft300Live()) {                        // FT300: only RPM and TPS are decoded so far
+    engine = EngineData();
+    engine.rpm = ftcan.ft300Rpm;
+    engine.tps = constrain(ftcan.ft300Tps, 0.0f, 100.0f);
+  }
+  else                         engine = EngineData();  // no FuelTech data: zeros
+}
+
+// ---------- FT300 polling (request/response protocol) ----------
+bool     ft300Poll   = false;   // send 0x7B0 [2F 10 02] periodically (saved in flash)
+uint16_t ft300PollMs = 500;
+uint32_t lastFt300Poll = 0;
+
+void serviceFt300Poll() {
+  if (!ft300Poll || !ftcan.ready || ftcan.listenOnly) return;
+  if (millis() - lastFt300Poll < ft300PollMs) return;
+  lastFt300Poll = millis();
+  static const uint8_t req[3] = { 0x2F, 0x10, 0x02 };
+  ftcan.send(0x7B0, false, 3, req);
+}
+
+void saveCanSettings() {
+  prefs.begin("painel", false);
+  prefs.putUShort("cankbps", ftcan.kbps);
+  prefs.putBool("ft300", ft300Poll);
+  prefs.end();
+}
+
+String canStatusLine() {
+  return "CANSTAT," + String(ftcan.ready ? "ok" : "off") + ",kbps=" + String(ftcan.kbps) +
+         ",modo=" + String(ftcan.listenOnly ? "escuta" : "normal") + ",ft300poll=" + String(ft300Poll ? 1 : 0) +
+         ",ft300=" + String(ftcan.ft300Live() ? "live" : "no") + ",ftcan=" + String(ftcan.ecuLive() ? "live" : "no") +
+         ",frames=" + String(ftcan.frames) + ",raw=" + String(ftcan.rawLog ? 1 : 0);
 }
 
 // Append ",<value>" for an optional CAN measure (just "," when the ECU never sent it).
@@ -517,6 +549,39 @@ void handleLine(String msg) {
       delay(2);   // let the Bluetooth queue drain
     }
     sendToPhone("CANV,fim," + String(n) + " medidas");
+  } else if (msg == "/can status") {
+    sendToPhone(canStatusLine());
+  } else if (msg.startsWith("/can mode ")) {
+    // /can mode <125|250|500|1000> [escuta]   escuta = listen-only sniffer (never transmits)
+    String a = msg.substring(10);
+    a.trim();
+    bool listen = a.endsWith("escuta");
+    int kb = a.toInt();
+    if (kb != 125 && kb != 250 && kb != 500 && kb != 1000) {
+      sendToPhone("ERR use /can mode 125|250|500|1000 [escuta]");
+      return;
+    }
+    bool ok = ftcan.begin(kb, listen);
+    saveCanSettings();
+    sendToPhone(String(ok ? "OK" : "ERR") + " can " + kb + " kbit/s " + (listen ? "escuta" : "normal"));
+    sendToPhone(canStatusLine());
+  } else if (msg.startsWith("/ft300 ")) {
+    // /ft300 on [ms] | /ft300 off   poll the FT300 with 0x7B0 [2F 10 02]
+    String a = msg.substring(7);
+    a.trim();
+    if (a.startsWith("on")) {
+      int ms = a.substring(2).toInt();
+      if (ms >= 50 && ms <= 5000) ft300PollMs = ms;
+      ft300Poll = true;
+    } else if (a == "off") {
+      ft300Poll = false;
+    } else {
+      sendToPhone("ERR use /ft300 on [ms] | /ft300 off");
+      return;
+    }
+    saveCanSettings();
+    sendToPhone(String("OK ft300 ") + (ft300Poll ? "on " + String(ft300PollMs) + " ms" : "off") +
+                (ftcan.listenOnly ? " (atencao: modo escuta nao transmite)" : ""));
   } else if (msg == "/can raw on" || msg == "/can raw off") {
     ftcan.rawLog = msg.endsWith("on");
     sendToPhone(String("OK can raw ") + (ftcan.rawLog ? "on (Serial USB)" : "off"));
@@ -544,7 +609,8 @@ void handleLine(String msg) {
     sendToPhone("PAINEL: /demo on|off (padrao: FT) | /lim <rpm> | /max <rpm> | /talerta <C> | /video ntsc|palm|pal");
     sendToPhone("HUD: /hud classico|arco|minimal|barras|duplo|cyber|custom | /cor ciano|verde|laranja|roxo|azul|branco");
     sendToPhone("HUD CUSTOM: /hudc | /hudc set canal,col,lin,larg,alt,estilo;... | /hudc reset  (grade 4x4, estilo 0 num 1 barra 2 arco)");
-    sendToPhone("CAN: /can | /can dump | /can raw on|off | /can clear");
+    sendToPhone("CAN: /can | /can status | /can mode 125|250|500|1000 [escuta] | /ft300 on [ms]|off | "
+                "/can dump | /can raw on|off | /can clear");
     sendToPhone("GERAL: /ping | /status | /tel on|off | /rate <ms> | /calc <expr> | /soma <n...>");
   } else {
     sendToPhone("ECHO," + msg);   // generic data: acknowledge back to the phone
@@ -565,7 +631,12 @@ void setup() {
   Serial.printf("[BT] ready as '%s' (%s). Pair on Android.\n",
                 BT_NAME, SerialBT.getAddress().toString(true).c_str());
 
-  if (ftcan.begin()) Serial.println("[CAN] MCP2515 ok, 1 Mbps, aguardando FuelTech (FTCAN 2.0)");
+  prefs.begin("painel", true);
+  uint16_t canKbps = prefs.getUShort("cankbps", 1000);
+  ft300Poll        = prefs.getBool("ft300", false);
+  prefs.end();
+  if (ftcan.begin(canKbps, false))
+    Serial.printf("[CAN] MCP2515 ok, %u kbit/s%s\n", canKbps, ft300Poll ? ", pedindo dados a FT300" : "");
   else               Serial.println("[CAN] MCP2515 nao encontrado (CS=5 INT=27) - painel segue em DEMO/CEL");
 
   tv   = new LGFX_CVBS(videoSignal);
@@ -610,6 +681,7 @@ void loop() {
   }
 
   // FuelTech CAN: drain frames before and after the (slower) screen update
+  serviceFt300Poll();
   ftcan.poll();
 
   // Dashboard refresh

@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal CAN · AP SpeedDash</title>
+<style>
+  :root {
+    --bg: #0a0a0c; --surface: #17171b; --surface2: #212127; --line: #2e2e36;
+    --text: #e6e7ee; --dim: #9497a8; --faint: #5c5f70;
+    --accent: #34d6c4; --green: #3ddc84; --yellow: #ffc542; --red: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, Segoe UI, Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0 12px 0 0; }
+  header h1 b { color: var(--accent); }
+  .pill { padding: 5px 10px; border-radius: 999px; background: var(--surface); color: var(--dim); font-size: 12px; font-weight: 700; }
+  .pill.on { color: #000; background: var(--green); }
+  .pill.warn { color: #000; background: var(--yellow); }
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--surface); border-radius: 16px; padding: 14px 16px; min-width: 0; }
+  section h2 { font-size: 12px; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; }
+  button, select, input { font: inherit; color: var(--text); background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; }
+  button { cursor: pointer; font-weight: 600; }
+  button.primary { background: var(--accent); color: #000; border-color: var(--accent); }
+  button.danger { border-color: var(--red); color: var(--red); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .muted { color: var(--faint); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font: 13px/1.3 ui-monospace, Consolas, monospace; }
+  th { text-align: left; color: var(--faint); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
+  td { padding: 3px 6px; border-bottom: 1px solid #1d1d22; white-space: nowrap; }
+  .scroll { max-height: 420px; overflow: auto; }
+  .b { display: inline-block; width: 2.2ch; text-align: center; margin-right: 3px; border-radius: 4px; }
+  .b.hot { background: var(--yellow); color: #000; }
+  .b.warm { background: #4a3d12; }
+  .dec { color: var(--accent); font-family: system-ui, sans-serif; }
+  #log { height: 220px; overflow: auto; font: 12px/1.35 ui-monospace, Consolas, monospace; background: #0d0d10; border-radius: 10px; padding: 8px; white-space: pre; color: var(--dim); }
+  #log .tx { color: var(--accent); }
+  .big { display: flex; gap: 22px; }
+  .big div { font-size: 12px; color: var(--dim); }
+  .big b { display: block; font-size: 30px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .cap { background: var(--surface2); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+  .cap .t { flex: 1; min-width: 0; }
+  .cand { background: var(--surface2); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; }
+  .cand .f { font: 13px ui-monospace, Consolas, monospace; color: var(--accent); }
+  .r2 { font-weight: 800; }
+  .warnbox { border: 1px solid var(--yellow); color: var(--yellow); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+  progress { width: 100%; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1><b>AP</b> SpeedDash · Portal CAN</h1>
+  <button id="btnConnect" class="primary">Conectar ESP32 (USB)</button>
+  <span id="pConn" class="pill">desconectado</span>
+  <span id="pBus" class="pill">CAN —</span>
+  <span id="pRate" class="pill">0 msg/s</span>
+  <span class="muted">Chrome ou Edge · conectar reinicia o ESP32 uma vez</span>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>REDE CAN</h2>
+      <div class="row">
+        <label>Velocidade
+          <select id="selKbps">
+            <option value="250" selected>250 kbit/s (FT300)</option>
+            <option value="500">500 kbit/s</option>
+            <option value="1000">1000 kbit/s (FTCAN 2.0)</option>
+            <option value="125">125 kbit/s</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="chkListen" checked> Só escuta (não transmite nada)</label>
+        <button id="btnApply">Aplicar</button>
+        <button id="btnMonitor">Iniciar monitor</button>
+        <button id="btnStatus">Status</button>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="chkFt300"> Pedir dados à FT300 (0x7B0 · 2F 10 02 a cada 500 ms)</label>
+        <span class="muted">exige modo normal (desmarque "só escuta")</span>
+      </div>
+      <div class="big" id="ft300Box">
+        <div>FT300 RPM<b id="vRpm">—</b></div>
+        <div>FT300 TPS<b id="vTps">—</b></div>
+        <div>FT300<b id="vFt300" style="font-size:16px">sem resposta</b></div>
+      </div>
+    </section>
+
+    <section style="margin-top:16px">
+      <h2>MENSAGENS AO VIVO (por ID)</h2>
+      <div class="row">
+        <button id="btnPause">Pausar tela</button>
+        <button id="btnClearIds">Limpar</button>
+        <span class="muted">Bytes em amarelo mudaram no último segundo.</span>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>ID</th><th>Tipo</th><th>DLC</th><th>Hz</th><th>Qtde</th><th>Dados (bytes 0..7)</th><th>Leitura</th></tr></thead>
+          <tbody id="idBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section style="margin-top:16px">
+      <h2>LOG</h2>
+      <div id="log"></div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>CAPTURAR PERIFÉRICO</h2>
+      <div class="warnbox">Bancada: injetores e bobinas desligados. Mude <b>só um</b> sensor por vez e anote o valor que o FTManager/FT mostra.</div>
+      <div class="row">
+        <select id="selPeriph" style="flex:1">
+          <option value="temp_motor|°C">Temperatura do motor</option>
+          <option value="temp_ar|°C">Temperatura do ar</option>
+          <option value="tps|%">TPS</option>
+          <option value="rpm|rpm">RPM</option>
+          <option value="map|bar">MAP</option>
+          <option value="pressao_oleo|bar">Pressão de óleo</option>
+          <option value="pressao_comb|bar">Pressão de combustível</option>
+          <option value="bateria|V">Bateria</option>
+          <option value="lambda|λ">Lambda</option>
+          <option value="injecao|ms">Tempo de injeção</option>
+          <option value="ponto|°">Ponto de ignição</option>
+          <option value="outro|">Outro…</option>
+        </select>
+        <input id="inOther" placeholder="nome (se Outro)" style="width:130px; display:none">
+      </div>
+      <div class="row">
+        <input id="inRef" type="number" step="any" placeholder="valor mostrado na FT" style="flex:1">
+        <span id="unit" class="muted">°C</span>
+        <select id="selDur"><option value="2000">2 s</option><option value="3000" selected>3 s</option><option value="5000">5 s</option><option value="10000">10 s</option></select>
+      </div>
+      <div class="row"><input id="inNote" placeholder="observação (ex.: resistor 2k2)" style="flex:1"></div>
+      <div class="row">
+        <button id="btnCapture" class="primary" style="flex:1">Capturar</button>
+      </div>
+      <progress id="prog" value="0" max="1" style="display:none"></progress>
+      <p class="muted">Cada captura é salva em <code>captures/</code> no projeto, para o Claude ler e analisar.</p>
+      <div id="capList"></div>
+    </section>
+
+    <section style="margin-top:16px">
+      <h2>IDENTIFICAR CAMPOS</h2>
+      <div class="row">
+        <button id="btnAnalyze" class="primary">Analisar capturas</button>
+        <span class="muted">Precisa de 2+ capturas do mesmo periférico com valores diferentes (ideal 4+).</span>
+      </div>
+      <div id="results"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- state
+const ids = new Map();        // key "ext:id" -> {id, ext, dlc, count, data[], changed[], times[]}
+const captures = [];          // {label, ref, unit, note, kbps, listen, startedAt, durationMs, frames}
+let port = null, writer = null, paused = false, capturing = null;
+let msgCount = 0, lastRateT = performance.now(), busKbps = 0, busListen = true, monitorOn = false;
+const logLines = [];
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- serial
+$("btnConnect").onclick = async () => {
+  if (!("serial" in navigator)) { alert("Use Chrome ou Edge no computador (Web Serial)."); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 921600, bufferSize: 65536 });
+    writer = port.writable.getWriter();
+    $("pConn").textContent = "conectado"; $("pConn").className = "pill on";
+    readLoop();
+    setTimeout(() => { send("/can status"); }, 2500); // ESP32 reboots on connect
+  } catch (e) { log("erro ao conectar: " + e.message); }
+};
+
+async function send(cmd) {
+  if (!writer) { log("conecte o ESP32 primeiro"); return; }
+  await writer.write(new TextEncoder().encode(cmd + "\n"));
+  log("> " + cmd, true);
+}
+
+async function readLoop() {
+  const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, "");
+        buf = buf.slice(i + 1);
+        if (line) onLine(line);
+      }
+      if (buf.length > 100000) buf = ""; // garbage guard
+    }
+  } catch (e) { log("leitura encerrada: " + e.message); }
+  $("pConn").textContent = "desconectado"; $("pConn").className = "pill";
+}
+
+// ---------------------------------------------------------------- protocol
+function onLine(line) {
+  if (line.startsWith("F,")) return onFrame(line);
+  const st = line.indexOf("CANSTAT,");
+  if (st >= 0) onStatus(line.slice(st + 8));
+  log(line);
+}
+
+function onStatus(s) {
+  const kv = Object.fromEntries(s.split(",").filter(p => p.includes("=")).map(p => p.split("=")));
+  busKbps = +kv.kbps || 0; busListen = kv.modo === "escuta"; monitorOn = kv.raw === "1";
+  $("pBus").textContent = `CAN ${busKbps} kbit/s · ${busListen ? "só escuta" : "normal"}`;
+  $("pBus").className = "pill " + (s.startsWith("ok") ? "on" : "warn");
+  $("btnMonitor").textContent = monitorOn ? "Parar monitor" : "Iniciar monitor";
+  $("chkFt300").checked = kv.ft300poll === "1";
+}
+
+// F,<ms>,<id hex>,<ext>,<dlc>,<data hex>
+function onFrame(line) {
+  const p = line.split(",");
+  if (p.length < 6) return;
+  const t = +p[1], id = parseInt(p[2], 16), ext = p[3] === "1", dlc = +p[4], hex = p[5] || "";
+  const data = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) data.push(parseInt(hex.substr(i, 2), 16));
+  msgCount++;
+  const key = (ext ? "x" : "s") + id;
+  let e = ids.get(key);
+  if (!e) { e = { id, ext, dlc, count: 0, data: [], changed: [], times: [] }; ids.set(key, e); }
+  const now = performance.now();
+  for (let i = 0; i < data.length; i++) if (e.data[i] !== data[i]) e.changed[i] = now;
+  e.data = data; e.dlc = dlc; e.count++;
+  e.times.push(now); if (e.times.length > 50) e.times.shift();
+  if (!ext && id === 0x300 && dlc === 7 && data[0] === 0x6F) {
+    $("vRpm").textContent = data[5] | (data[6] << 8);
+    $("vTps").textContent = (data[4] / 2).toFixed(1) + "%";
+    $("vFt300").textContent = "respondendo"; $("vFt300").style.color = "var(--green)";
+    e.lastFt300 = now;
+  }
+  if (capturing && capturing.frames.length < 20000) capturing.frames.push([t, id, ext ? 1 : 0, dlc, hex]);
+}
+
+function decode(e) {
+  if (!e.ext && e.id === 0x300 && e.data[0] === 0x6F)
+    return `FT300 · RPM ${e.data[5] | (e.data[6] << 8)} · TPS ${(e.data[4] / 2).toFixed(1)}%`;
+  if (!e.ext && e.id === 0x7B0) return "pedido à FT300";
+  if (e.ext) {
+    const prod = (e.id >> 14) & 0x7fff, field = (e.id >> 11) & 7, msg = e.id & 0x7ff;
+    if (prod >= 0x5000 && prod <= 0x5c9f) return `FTCAN 2.0 · ECU 0x${prod.toString(16)} · msg 0x${msg.toString(16)}`;
+    if (prod) return `FTCAN 2.0? produto 0x${prod.toString(16)} · campo ${field}`;
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------- UI render (10 Hz)
+function render() {
+  const now = performance.now();
+  if (now - lastRateT >= 1000) {
+    $("pRate").textContent = Math.round(msgCount * 1000 / (now - lastRateT)) + " msg/s";
+    msgCount = 0; lastRateT = now;
+  }
+  if (!paused) {
+    const rows = [...ids.values()].sort((a, b) => (a.ext - b.ext) || (a.id - b.id));
+    $("idBody").innerHTML = rows.map(e => {
+      const hz = e.times.length > 1 ? (1000 * (e.times.length - 1) / (e.times.at(-1) - e.times[0])).toFixed(1) : "—";
+      const bytes = e.data.map((b, i) => {
+        const age = now - (e.changed[i] || 0);
+        const cls = age < 1000 ? "hot" : age < 5000 ? "warm" : "";
+        return `<span class="b ${cls}">${b.toString(16).toUpperCase().padStart(2, "0")}</span>`;
+      }).join("");
+      const idTxt = e.ext ? e.id.toString(16).toUpperCase().padStart(8, "0") : e.id.toString(16).toUpperCase().padStart(3, "0");
+      return `<tr><td>0x${idTxt}</td><td>${e.ext ? "EXT" : "STD"}</td><td>${e.dlc}</td><td>${hz}</td><td>${e.count}</td><td>${bytes}</td><td class="dec">${decode(e)}</td></tr>`;
+    }).join("");
+  }
+  const ft = ids.get("s" + 0x300);
+  if (!ft || now - (ft.lastFt300 || 0) > 2000) { $("vFt300").textContent = "sem resposta"; $("vFt300").style.color = "var(--faint)"; }
+  setTimeout(render, 100);
+}
+render();
+
+function log(text, tx) {
+  logLines.push({ text, tx });
+  if (logLines.length > 300) logLines.shift();
+  const el = $("log");
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 10;
+  el.innerHTML = logLines.map(l => `<div class="${l.tx ? "tx" : ""}">${l.text.replace(/</g, "&lt;")}</div>`).join("");
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+
+// ---------------------------------------------------------------- controls
+$("btnApply").onclick = () => send(`/can mode ${$("selKbps").value}${$("chkListen").checked ? " escuta" : ""}`);
+$("btnMonitor").onclick = () => send(monitorOn ? "/can raw off" : "/can raw on").then(() => send("/can status"));
+$("btnStatus").onclick = () => send("/can status");
+$("chkFt300").onchange = (ev) => {
+  if (ev.target.checked && busListen) {
+    if (!confirm("O pedido 0x7B0 [2F 10 02] TRANSMITE na rede da FT300 (é o mesmo do teste documentado). Faça na bancada. Continuar?")) {
+      ev.target.checked = false; return;
+    }
+    send(`/can mode ${$("selKbps").value}`); $("chkListen").checked = false;
+  }
+  send(ev.target.checked ? "/ft300 on 500" : "/ft300 off");
+};
+$("btnPause").onclick = () => { paused = !paused; $("btnPause").textContent = paused ? "Continuar tela" : "Pausar tela"; };
+$("btnClearIds").onclick = () => ids.clear();
+$("selPeriph").onchange = () => {
+  const [name, unit] = $("selPeriph").value.split("|");
+  $("unit").textContent = unit; $("inOther").style.display = name === "outro" ? "" : "none";
+};
+
+// ---------------------------------------------------------------- capture
+$("btnCapture").onclick = async () => {
+  if (!monitorOn) { alert("Inicie o monitor antes de capturar."); return; }
+  const [name, unit] = $("selPeriph").value.split("|");
+  const label = name === "outro" ? ($("inOther").value.trim() || "outro") : name;
+  const ref = parseFloat($("inRef").value);
+  if (isNaN(ref)) { alert("Digite o valor que a FT mostra para este ponto."); return; }
+  const dur = +$("selDur").value;
+  capturing = { label, ref, unit, note: $("inNote").value.trim(), kbps: busKbps, listen: busListen,
+                startedAt: new Date().toISOString(), durationMs: dur, frames: [] };
+  $("btnCapture").disabled = true; $("prog").style.display = ""; $("prog").value = 0;
+  const t0 = performance.now();
+  await new Promise(res => {
+    const tick = () => {
+      const k = (performance.now() - t0) / dur;
+      $("prog").value = Math.min(1, k);
+      k >= 1 ? res() : requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  const cap = capturing; capturing = null;
+  $("btnCapture").disabled = false; $("prog").style.display = "none";
+  captures.push(cap);
+  try {
+    const r = await fetch("/api/capture", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cap) });
+    cap.file = (await r.json()).saved;
+  } catch { cap.file = null; }
+  renderCaptures();
+};
+
+function renderCaptures() {
+  $("capList").innerHTML = captures.map((c, i) => `
+    <div class="cap"><div class="t"><b>${c.label}</b> = ${c.ref} ${c.unit}
+      <div class="muted">${c.frames.length} msgs · ${c.kbps} kbit/s · ${c.file ? "salvo p/ Claude" : "NÃO salvo (servidor?)"}${c.note ? " · " + c.note : ""}</div></div>
+      <button onclick="downloadCap(${i})">JSON</button><button class="danger" onclick="captures.splice(${i},1);renderCaptures()">×</button></div>`).join("");
+}
+function downloadCap(i) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(captures[i])], { type: "application/json" }));
+  a.download = `captura_${captures[i].label}_${captures[i].ref}.json`; a.click();
+}
+
+// ---------------------------------------------------------------- analysis
+// For every ID and every candidate field (u8, u16 LE/BE, s16 LE/BE) compute the median value
+// in each capture, then a linear fit against the reference values. High R² across 3+ distinct
+// reference values = strong candidate. Constant fields are ignored.
+function fields(n) {
+  const f = [];
+  for (let i = 0; i < n; i++) f.push({ name: `byte[${i}]`, get: d => d[i] });
+  for (let i = 0; i + 1 < n; i++) {
+    f.push({ name: `[${i},${i + 1}] u16 LE`, get: d => d[i] | (d[i + 1] << 8) });
+    f.push({ name: `[${i},${i + 1}] u16 BE`, get: d => (d[i] << 8) | d[i + 1] });
+    f.push({ name: `[${i},${i + 1}] s16 LE`, get: d => { const v = d[i] | (d[i + 1] << 8); return v > 32767 ? v - 65536 : v; } });
+    f.push({ name: `[${i},${i + 1}] s16 BE`, get: d => { const v = (d[i] << 8) | d[i + 1]; return v > 32767 ? v - 65536 : v; } });
+  }
+  return f;
+}
+const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+function fit(xs, ys) {
+  const n = xs.length, mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+  if (sxx === 0 || syy === 0) return null;
+  const a = sxy / sxx, b = my - a * mx;
+  return { a, b, r2: (sxy * sxy) / (sxx * syy) };
+}
+
+$("btnAnalyze").onclick = () => {
+  const byLabel = {};
+  captures.forEach(c => (byLabel[c.label] ||= []).push(c));
+  let html = "";
+  for (const [label, caps] of Object.entries(byLabel)) {
+    const refs = new Set(caps.map(c => c.ref));
+    if (caps.length < 2 || refs.size < 2) { html += `<div class="cand"><b>${label}</b>: faça mais capturas com valores diferentes.</div>`; continue; }
+    const results = [];
+    const idKeys = new Set(caps.flatMap(c => c.frames.map(f => (f[2] ? "x" : "s") + f[1])));
+    for (const key of idKeys) {
+      const ext = key[0] === "x", id = +key.slice(1);
+      const perCap = caps.map(c => c.frames.filter(f => f[1] === id && !!f[2] === ext)
+        .map(f => { const d = []; for (let i = 0; i + 1 < f[4].length; i += 2) d.push(parseInt(f[4].substr(i, 2), 16)); return d; }));
+      if (perCap.some(fr => fr.length === 0)) continue;     // ID missing in some capture
+      const n = Math.min(...perCap.map(fr => Math.min(...fr.map(d => d.length))));
+      for (const fd of fields(n)) {
+        const xs = perCap.map(fr => median(fr.map(fd.get)));
+        if (new Set(xs).size < 2) continue;                // constant field
+        const r = fit(xs, caps.map(c => c.ref));
+        if (r) results.push({ id, ext, field: fd.name, ...r, xs });
+      }
+    }
+    // best fit first; on a tie prefer the simplest field (a single byte before a 16-bit pair)
+    results.sort((p, q) => (q.r2 - p.r2) || (p.field.startsWith("byte") ? -1 : 0) - (q.field.startsWith("byte") ? -1 : 0));
+    const unit = caps[0].unit;
+    html += `<div style="margin:10px 0 4px"><b>${label}</b> <span class="muted">${caps.length} capturas · ${refs.size} valores</span></div>`;
+    if (!results.length) html += `<div class="cand">Nenhum byte mudou entre as capturas. O dado pode estar em outro pedido (teste o FTManager monitorando).</div>`;
+    for (const r of results.slice(0, 5)) {
+      const idTxt = r.ext ? r.id.toString(16).toUpperCase() : r.id.toString(16).toUpperCase().padStart(3, "0");
+      const col = r.r2 > 0.98 ? "var(--green)" : r.r2 > 0.9 ? "var(--yellow)" : "var(--faint)";
+      html += `<div class="cand">ID 0x${idTxt} ${r.field} <span class="r2" style="color:${col}">R² ${r.r2.toFixed(3)}</span>
+        <div class="f">${label} = bruto × ${r.a.toPrecision(5)} ${r.b >= 0 ? "+" : "−"} ${Math.abs(r.b).toPrecision(5)} ${unit}</div>
+        <div class="muted">bruto por captura: ${r.xs.join(", ")}</div></div>`;
+    }
+  }
+  $("results").innerHTML = html || `<div class="cand">Faça capturas primeiro.</div>`;
+};
+
+// load captures already saved by the server (survive page reloads)
+fetch("/api/captures").then(r => r.json()).then(async list => {
+  for (const it of list) {
+    try { const c = await (await fetch("/api/capture/" + encodeURIComponent(it.file))).json(); c.file = it.file; captures.push(c); } catch {}
+  }
+  renderCaptures();
+}).catch(() => {});
+</script>
+</body>
+</html>
