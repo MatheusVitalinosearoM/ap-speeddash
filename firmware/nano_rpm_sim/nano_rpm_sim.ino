@@ -10,17 +10,20 @@
     D2  -> FT300 RPM signal input (shielded wire, "Sinal de Rotacao")
     GND -> FT300 signal ground (common ground is mandatory)
     D3  -> optional phase/cam signal: 1 pulse every 2 revolutions (sequential setups)
-    A0  -> potentiometer wiper (10k between 5V and GND) for manual RPM
     D13 -> on-board LED, blinks once per revolution
+    Push buttons (each one between the pin and GND, no resistor needed - internal pull-up):
+    D4  -> [+]      +100 rpm  (hold: repeats, +500 rpm steps after 1 s)
+    D5  -> [-]      -100 rpm  (hold: repeats, -500 rpm steps after 1 s)
+    D6  -> [LIGA]   start / stop the signal (starts at the last RPM, 1000 the first time)
+    D7  -> [PRESET] jump to the next preset: 1000, 2000, 3000, 4000, 5000, 6000, 7000
 
   FT300 SETUP (bench)
     Trigger: roda fonica 60-2, sensor tipo HALL (5 V square wave; an inductive/VR
     input setting may not read it). Keep injector and coil outputs DISCONNECTED or
     disabled while testing - the ECU will fire them at the simulated RPM.
 
-  SERIAL COMMANDS (115200 baud, Serial Monitor with "Newline")
-    r3000   fixed RPM (100 .. 12000)
-    p       potentiometer mode (A0 sets RPM from RPM_POT_MIN to RPM_POT_MAX)
+  SERIAL COMMANDS (optional, 115200 baud, Serial Monitor with "Newline")
+    r3000   set RPM and start (100 .. 12000)
     s       sweep mode: idle -> RPM_SWEEP_MAX -> idle, every SWEEP_SECONDS
     0       stop (output held low)
     i       invert output polarity (if the FT reads the wrong edge)
@@ -32,16 +35,20 @@
 // ---------- Settings ----------
 const uint8_t  PIN_CRANK = 2;      // PD2
 const uint8_t  PIN_CAM   = 3;      // PD3
-const uint8_t  PIN_POT   = A0;
 const uint8_t  PIN_LED   = 13;     // PB5
+const uint8_t  PIN_UP     = 4;     // [+]
+const uint8_t  PIN_DOWN   = 5;     // [-]
+const uint8_t  PIN_START  = 6;     // [LIGA]
+const uint8_t  PIN_PRESET = 7;     // [PRESET]
 
 const uint8_t  TEETH_TOTAL   = 60;   // wheel positions
 const uint8_t  TEETH_MISSING = 2;    // gap (60-2)
 
 const uint16_t RPM_MIN        = 100;
 const uint16_t RPM_MAX        = 12000;
-const uint16_t RPM_POT_MIN    = 300;
-const uint16_t RPM_POT_MAX    = 8000;
+const uint16_t RPM_STEP       = 100;   // short press
+const uint16_t RPM_STEP_FAST  = 500;   // while holding more than 1 s
+const uint16_t PRESETS[]      = { 1000, 2000, 3000, 4000, 5000, 6000, 7000 };
 const uint16_t RPM_IDLE       = 900;
 const uint16_t RPM_SWEEP_MAX  = 7000;
 const uint8_t  SWEEP_SECONDS  = 10;
@@ -118,10 +125,11 @@ void stopTimer() {
 }
 
 // ---------- Control ----------
-enum Mode : uint8_t { MODE_STOP, MODE_FIXED, MODE_POT, MODE_SWEEP };
-Mode     mode     = MODE_POT;
-uint16_t fixedRpm = RPM_IDLE;
+enum Mode : uint8_t { MODE_STOP, MODE_FIXED, MODE_SWEEP };
+Mode     mode     = MODE_STOP;     // starts stopped: press [LIGA]
+uint16_t fixedRpm = 1000;          // RPM used by [LIGA], [+], [-], [PRESET]
 uint16_t rpmNow   = 0;
+uint8_t  presetIx = 0;
 String   cmd;
 
 void setRpm(uint16_t rpm) {
@@ -140,15 +148,6 @@ void setRpm(uint16_t rpm) {
   rpmNow = rpm;
 }
 
-uint16_t potRpm() {
-  // average a few readings to avoid jitter; map 0..1023 to the pot range
-  uint32_t sum = 0;
-  for (uint8_t i = 0; i < 8; i++) sum += analogRead(PIN_POT);
-  uint16_t v = sum / 8;
-  uint16_t rpm = map(v, 0, 1023, RPM_POT_MIN, RPM_POT_MAX);
-  return (rpm / 50) * 50;                  // 50 rpm steps: stable reading on the ECU
-}
-
 uint16_t sweepRpm() {
   // triangle wave idle -> max -> idle
   uint32_t period = (uint32_t)SWEEP_SECONDS * 1000UL;
@@ -159,11 +158,66 @@ uint16_t sweepRpm() {
 }
 
 void printStatus() {
-  static const char *names[] = { "parado", "fixo", "potenciometro", "varredura" };
+  static const char *names[] = { "parado", "ligado", "varredura" };
   Serial.print(F("modo="));   Serial.print(names[mode]);
-  Serial.print(F(" rpm="));   Serial.print(rpmNow);
-  Serial.print(F(" dente_us=")); Serial.print(rpmNow ? 1000000UL / rpmNow : 0);
-  Serial.print(F(" invertido=")); Serial.println(inverted ? F("sim") : F("nao"));
+  Serial.print(F(" rpm_ajustado=")); Serial.print(fixedRpm);
+  Serial.print(F(" rpm_saida="));    Serial.print(rpmNow);
+  Serial.print(F(" invertido="));    Serial.println(inverted ? F("sim") : F("nao"));
+}
+
+// ---------- Buttons (to GND, internal pull-up) ----------
+// Debounced; [+]/[-] auto-repeat while held (every 150 ms, bigger steps after 1 s).
+// (member function on purpose: the Arduino builder would put a free function's
+//  prototype above the struct and fail to compile)
+struct Button {
+  uint8_t  pin;
+  bool     down, raw;           // debounced / raw state
+  uint32_t changedMs, pressedMs, repeatMs;
+  explicit Button(uint8_t p) : pin(p), down(false), raw(false), changedMs(0), pressedMs(0), repeatMs(0) {}
+
+  // Returns true once on press; with autoRepeat also while held.
+  bool pressed(bool autoRepeat, bool &longHold) {
+    bool r = digitalRead(pin) == LOW;
+    uint32_t now = millis();
+    if (r != raw) { raw = r; changedMs = now; }
+    longHold = false;
+    if (now - changedMs < 25) return false;       // debounce
+    if (r && !down) {                             // new press
+      down = true; pressedMs = now; repeatMs = now;
+      return true;
+    }
+    if (!r) { down = false; return false; }
+    if (autoRepeat && now - pressedMs > 400 && now - repeatMs >= 150) {
+      repeatMs = now;
+      longHold = now - pressedMs > 1000;
+      return true;
+    }
+    return false;
+  }
+};
+Button bUp(PIN_UP), bDown(PIN_DOWN), bStart(PIN_START), bPreset(PIN_PRESET);
+
+void changeRpm(int delta) {
+  long v = (long)fixedRpm + delta;
+  if (delta > 0 && v % 100) v = v - (v % 100);    // keep round numbers after a big step
+  fixedRpm = constrain(v, (long)RPM_MIN, (long)RPM_MAX);
+  if (mode == MODE_SWEEP) mode = MODE_FIXED;
+}
+
+void serviceButtons() {
+  bool longHold;
+  if (bUp.pressed(true, longHold))   { changeRpm(longHold ? RPM_STEP_FAST : RPM_STEP);   printStatus(); }
+  if (bDown.pressed(true, longHold)) { changeRpm(-(int)(longHold ? RPM_STEP_FAST : RPM_STEP)); printStatus(); }
+  if (bStart.pressed(false, longHold)) {
+    mode = (mode == MODE_STOP) ? MODE_FIXED : MODE_STOP;
+    printStatus();
+  }
+  if (bPreset.pressed(false, longHold)) {
+    fixedRpm = PRESETS[presetIx];
+    presetIx = (presetIx + 1) % (sizeof(PRESETS) / sizeof(PRESETS[0]));
+    if (mode == MODE_SWEEP) mode = MODE_FIXED;
+    printStatus();
+  }
 }
 
 void handleCommand(String c) {
@@ -175,11 +229,10 @@ void handleCommand(String c) {
     if (v < RPM_MIN || v > RPM_MAX) { Serial.println(F("ERR rpm 100..12000")); return; }
     fixedRpm = v;
     mode = MODE_FIXED;
-  } else if (k == 'p') mode = MODE_POT;
-  else if (k == 's') mode = MODE_SWEEP;
+  } else if (k == 's') mode = MODE_SWEEP;
   else if (k == '0') mode = MODE_STOP;
   else if (k == 'i') inverted = !inverted;
-  else if (k != '?') { Serial.println(F("comandos: r3000 | p | s | 0 | i | ?")); return; }
+  else if (k != '?') { Serial.println(F("comandos: r3000 | s | 0 | i | ?")); return; }
   printStatus();
 }
 
@@ -189,8 +242,12 @@ void setup() {
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_CRANK, LOW);
   digitalWrite(PIN_CAM, LOW);
+  pinMode(PIN_UP, INPUT_PULLUP);
+  pinMode(PIN_DOWN, INPUT_PULLUP);
+  pinMode(PIN_START, INPUT_PULLUP);
+  pinMode(PIN_PRESET, INPUT_PULLUP);
   Serial.begin(115200);
-  Serial.println(F("Simulador 60-2 para FT300 - comandos: r3000 | p | s | 0 | i | ?"));
+  Serial.println(F("Simulador 60-2 para FT300 - botoes: D4 [+]  D5 [-]  D6 [LIGA]  D7 [PRESET]"));
   printStatus();
 }
 
@@ -200,20 +257,14 @@ void loop() {
     if (ch == '\n' || ch == '\r') { handleCommand(cmd); cmd = ""; }
     else if (cmd.length() < 16) cmd += ch;
   }
+  serviceButtons();
 
   uint16_t target = 0;
   switch (mode) {
     case MODE_FIXED: target = fixedRpm;   break;
-    case MODE_POT:   target = potRpm();   break;
     case MODE_SWEEP: target = sweepRpm(); break;
     default:         target = 0;          break;
   }
   setRpm(target);
-
-  static uint32_t lastPrint = 0;
-  if (millis() - lastPrint > 1000) {      // status once per second
-    lastPrint = millis();
-    printStatus();
-  }
-  delay(5);
+  delay(2);
 }
