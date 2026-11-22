@@ -170,15 +170,30 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------- serial
 $("btnConnect").onclick = async () => {
   if (!("serial" in navigator)) { alert("Use Chrome ou Edge no computador (Web Serial)."); return; }
+  if (port) { await disconnect(); return; }               // button toggles connect / disconnect
   try {
-    port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 921600, bufferSize: 65536 });
+    const p = await navigator.serial.requestPort();
+    await p.open({ baudRate: 921600, bufferSize: 65536 });
+    port = p;
     writer = port.writable.getWriter();
     $("pConn").textContent = "conectado"; $("pConn").className = "pill on";
+    $("btnConnect").textContent = "Desconectar";
     readLoop();
     setTimeout(() => { send("/can status"); }, 2500); // ESP32 reboots on connect
-  } catch (e) { log("erro ao conectar: " + e.message); }
+  } catch (e) {
+    if (e.name !== "NotFoundError") log("erro ao conectar: " + e.message + " (feche outras abas do portal e o Serial Monitor)");
+  }
 };
+
+let reader = null;
+async function disconnect() {
+  try { if (reader) await reader.cancel(); } catch {}
+  try { if (writer) { writer.releaseLock(); } } catch {}
+  try { if (port) await port.close(); } catch {}
+  port = null; writer = null; reader = null;
+  $("pConn").textContent = "desconectado"; $("pConn").className = "pill";
+  $("btnConnect").textContent = "Conectar ESP32 (USB)";
+}
 
 async function send(cmd) {
   if (!writer) { log("conecte o ESP32 primeiro"); return; }
@@ -186,24 +201,37 @@ async function send(cmd) {
   log("> " + cmd, true);
 }
 
+// Break/framing/parity/overrun errors are NOT fatal in Web Serial (the ESP32 reboot on
+// connect produces a "Break received"): when they happen the port gets a new readable
+// stream, so keep re-attaching a reader while the port is open.
 async function readLoop() {
-  const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += value;
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i).replace(/\r$/, "");
-        buf = buf.slice(i + 1);
-        if (line) onLine(line);
+  const dec = new TextDecoder();
+  while (port && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).replace(/\r$/, "");
+          buf = buf.slice(i + 1);
+          if (line) onLine(line);
+        }
+        if (buf.length > 100000) buf = ""; // garbage guard
       }
-      if (buf.length > 100000) buf = ""; // garbage guard
+    } catch (e) {
+      const transient = ["BreakError", "FramingError", "ParityError", "BufferOverrunError"].includes(e.name);
+      log((transient ? "aviso da porta (seguindo): " : "leitura encerrada: ") + e.message);
+      if (!transient) break;
+    } finally {
+      try { reader.releaseLock(); } catch {}
     }
-  } catch (e) { log("leitura encerrada: " + e.message); }
-  $("pConn").textContent = "desconectado"; $("pConn").className = "pill";
+    if (!port) break;          // disconnected by the user
+  }
+  if (port) await disconnect();
 }
 
 // ---------------------------------------------------------------- protocol
