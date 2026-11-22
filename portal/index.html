@@ -174,6 +174,12 @@ $("btnConnect").onclick = async () => {
   try {
     const p = await navigator.serial.requestPort();
     await p.open({ baudRate: 921600, bufferSize: 65536 });
+    // ESP32 DevKit auto-reset circuit: DTR drives IO0 (boot mode) and RTS drives EN (reset).
+    // The browser opens the port with DTR asserted, which can leave the ESP32 in the
+    // bootloader (no replies). Do a clean "hard reset" into the normal firmware instead.
+    await p.setSignals({ dataTerminalReady: false, requestToSend: true });   // EN low = reset, IO0 high
+    await new Promise(r => setTimeout(r, 120));
+    await p.setSignals({ dataTerminalReady: false, requestToSend: false });  // release: boots the firmware
     port = p;
     writer = port.writable.getWriter();
     $("pConn").textContent = "conectado"; $("pConn").className = "pill on";
@@ -324,7 +330,12 @@ function log(text, tx) {
 
 // ---------------------------------------------------------------- controls
 $("btnApply").onclick = () => send(`/can mode ${$("selKbps").value}${$("chkListen").checked ? " escuta" : ""}`);
-$("btnMonitor").onclick = () => send(monitorOn ? "/can raw off" : "/can raw on").then(() => send("/can status"));
+$("btnMonitor").onclick = async () => {
+  monitorOn = !monitorOn;                       // optimistic; CANSTAT confirms it
+  $("btnMonitor").textContent = monitorOn ? "Parar monitor" : "Iniciar monitor";
+  await send(monitorOn ? "/can raw on" : "/can raw off");
+  await send("/can status");
+};
 $("btnStatus").onclick = () => send("/can status");
 $("chkFt300").onchange = (ev) => {
   if (ev.target.checked && busListen) {
@@ -364,6 +375,10 @@ $("btnCapture").onclick = async () => {
   });
   const cap = capturing; capturing = null;
   $("btnCapture").disabled = false; $("prog").style.display = "none";
+  if (!cap.frames.length) {
+    alert("Nenhuma mensagem CAN chegou durante a captura. Confira a velocidade (250 para FT300), o monitor e o cabo CAN. A captura não foi salva.");
+    return;
+  }
   captures.push(cap);
   try {
     const r = await fetch("/api/capture", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cap) });
