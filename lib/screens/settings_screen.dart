@@ -10,7 +10,7 @@ import 'terminal_screen.dart';
 import '../services/auth_service.dart';
 import 'auth/profile_screen.dart';
 
-const appVersion = '1.8.0';
+const appVersion = '1.8.1';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
