@@ -30,7 +30,8 @@
 #endif
 
 // ---------- Settings ----------
-const char    *BT_NAME     = "ESP32-FT";   // name shown on the phone
+const char    *BT_NAME_DEFAULT = "ESP32-FT"; // name shown on the phone (changeable with /nome)
+String         btName      = BT_NAME_DEFAULT;
 const uint32_t SERIAL_BAUD = 921600;   // fast enough to stream raw CAN frames to the portal
 const uint32_t DASH_PERIOD = 40;           // ms between dashboard refreshes (25 Hz)
 
@@ -513,6 +514,22 @@ void handleLine(String msg) {
     saveSettings();
     if (dash) dash->applySettings(dashCfg);
     sendToPhone("OK cor " + accentName());
+  } else if (msg == "/nome") {
+    sendToPhone("NOME," + btName);
+  } else if (msg.startsWith("/nome ")) {
+    // Bluetooth name: 1-24 printable ASCII chars; "/nome reset" restores the default.
+    String n = msg.substring(6);
+    n.trim();
+    if (n == "reset") n = BT_NAME_DEFAULT;
+    bool ok = n.length() >= 1 && n.length() <= 24;
+    for (unsigned i = 0; ok && i < n.length(); i++) ok = n[i] >= 32 && n[i] < 127;
+    if (!ok) { sendToPhone("ERR nome: 1 a 24 letras/numeros, sem acento"); return; }
+    prefs.begin("painel", false);
+    prefs.putString("btname", n);
+    prefs.end();
+    sendToPhone("OK nome " + n + " - reiniciando...");
+    delay(400);
+    ESP.restart();
   } else if (msg.startsWith("/video ")) {
     String s = msg.substring(7);
     s.toLowerCase();
@@ -607,6 +624,7 @@ void handleLine(String msg) {
 
   } else if (msg == "/help") {
     sendToPhone("PAINEL: /demo on|off (padrao: FT) | /lim <rpm> | /max <rpm> | /talerta <C> | /video ntsc|palm|pal");
+    sendToPhone("BLUETOOTH: /nome | /nome <novo nome> | /nome reset");
     sendToPhone("HUD: /hud classico|arco|minimal|barras|duplo|cyber|custom | /cor ciano|verde|laranja|roxo|azul|branco");
     sendToPhone("HUD CUSTOM: /hudc | /hudc set canal,col,lin,larg,alt,estilo;... | /hudc reset  (grade 4x4, estilo 0 num 1 barra 2 arco)");
     sendToPhone("CAN: /can | /can status | /can mode 125|250|500|1000 [escuta] | /ft300 on [ms]|off | "
@@ -624,12 +642,16 @@ void setup() {
 
   SerialBT.onConnect([](const BTAddress &) { connEvent = true; });
   SerialBT.onDisconnect([](const BTAddress &) { disconnEvent = true; });
-  if (!SerialBT.begin(BT_NAME)) {
+  prefs.begin("painel", true);
+  btName = prefs.getString("btname", BT_NAME_DEFAULT);
+  prefs.end();
+  if (btName.length() == 0) btName = BT_NAME_DEFAULT;
+  if (!SerialBT.begin(btName)) {
     Serial.println("[BT] init failed");
     while (true) delay(1000);
   }
   Serial.printf("[BT] ready as '%s' (%s). Pair on Android.\n",
-                BT_NAME, SerialBT.getAddress().toString(true).c_str());
+                btName.c_str(), SerialBT.getAddress().toString(true).c_str());
 
   prefs.begin("painel", true);
   uint16_t canKbps = prefs.getUShort("cankbps", 1000);
@@ -652,7 +674,7 @@ void loop() {
   if (connEvent) {
     connEvent = false;
     Serial.println("[BT] phone connected");
-    sendToPhone("HELLO,ESP32-FT painel pronto. Envie /help");
+    sendToPhone("HELLO," + btName + " painel pronto. Envie /help");
   }
   if (disconnEvent) { disconnEvent = false; Serial.println("[BT] phone disconnected"); }
 

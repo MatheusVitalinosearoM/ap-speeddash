@@ -346,6 +346,52 @@ class DashLink extends ChangeNotifier {
     return s.length > 120 ? '${s.substring(0, 120)}…' : s;
   }
 
+  // ------------------------------------------------------------- rename
+  Completer<String>? _renameReply;
+
+  /// Valid Bluetooth name for the Dash (same rule as the firmware): 1-24 printable
+  /// ASCII characters, no accents. Returns an error message or null.
+  static String? validateDeviceName(String name) {
+    final n = name.trim();
+    if (n.isEmpty) return 'Digite um nome.';
+    if (n.length > 24) return 'Máximo 24 caracteres.';
+    if (!RegExp(r'^[\x20-\x7E]+$').hasMatch(n)) return 'Use só letras sem acento, números, espaço e - _';
+    return null;
+  }
+
+  /// Renames the Dash's Bluetooth: the ESP32 saves the name and reboots, then the
+  /// app reconnects to the same address (the pairing stays, the MAC does not change).
+  Future<void> renameDevice(String newName) async {
+    final name = newName.trim();
+    final err = validateDeviceName(name);
+    if (err != null) throw Exception(err);
+    final address = deviceAddress;
+    if (!isConnected || address == null) throw Exception('Conecte à Dash primeiro.');
+
+    _renameReply = Completer<String>();
+    await send('/nome $name');
+    final reply = await _renameReply!.future
+        .timeout(const Duration(seconds: 4), onTimeout: () => 'TIMEOUT')
+        .whenComplete(() => _renameReply = null);
+    if (reply == 'TIMEOUT') {
+      throw Exception('A Dash não respondeu. Atualize o firmware da ESP32 para usar esta função.');
+    }
+    if (reply.startsWith('ERR')) throw Exception(reply.substring(4));
+
+    // The ESP32 is rebooting: keep the new name and reconnect when it is back.
+    final p = await SharedPreferences.getInstance();
+    await p.setString('deviceName', name);
+    savedName = name;
+    deviceName = name;
+    _addLog(LogDir.info, 'Nome alterado para "$name". Reconectando...');
+    await disconnect(silent: true);
+    state = LinkState.connecting;
+    notifyListeners();
+    await Future<void>.delayed(const Duration(seconds: 4));
+    state = LinkState.idle;
+    await connect(address, name);
+  }
+
   // ------------------------------------------------------------- protocol
   Future<void> send(String command) async {
     final conn = _conn, ble = _ble;
@@ -394,6 +440,10 @@ class DashLink extends ChangeNotifier {
       final hud = RegExp(r'^OK hud (\d)').firstMatch(line);
       if (hud != null) config.hud = int.parse(hud.group(1)!);
       if (line.startsWith('OK cor ')) config.accent = line.substring(7).trim();
+      if (line.startsWith('OK nome ') || line.startsWith('ERR nome')) {
+        final c = _renameReply;
+        if (c != null && !c.isCompleted) c.complete(line);
+      }
       _addLog(LogDir.rx, line);
     }
     notifyListeners();

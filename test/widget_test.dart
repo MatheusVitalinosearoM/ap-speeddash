@@ -318,6 +318,13 @@ void main() {
     expect(link.logDataLines, isFalse);
   });
 
+  test('Bluetooth name validation matches the firmware rule', () {
+    expect(DashLink.validateDeviceName('AP-Opala'), isNull);
+    expect(DashLink.validateDeviceName('  '), isNotNull);
+    expect(DashLink.validateDeviceName('a' * 25), isNotNull);
+    expect(DashLink.validateDeviceName('Fusca Ônix'), isNotNull); // accent
+  });
+
   test('formatDuration and formatClock', () {
     expect(formatDuration(5), '05s');
     expect(formatDuration(125), '02m 05s');
