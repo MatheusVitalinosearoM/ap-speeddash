@@ -6,10 +6,11 @@ class AppTheme extends ChangeNotifier {
   AppTheme._();
   static final AppTheme instance = AppTheme._();
 
-  static const defaultAccent = Color(0xFF34D6C4); // teal
+  static const defaultAccent = Color(0xFFE31B23); // AP Motorsport red
 
   /// Ready-made choices; any other color can be typed as #RRGGBB.
   static const presets = <String, Color>{
+    'Vermelho AP': Color(0xFFE31B23),
     'Turquesa': Color(0xFF34D6C4),
     'Azul': Color(0xFF4DA3FF),
     'Verde': Color(0xFF3DDC84),

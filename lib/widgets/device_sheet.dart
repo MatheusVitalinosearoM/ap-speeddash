@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/dash_link.dart';
 import '../theme.dart';
+import 'skeleton.dart';
 
 /// Bottom sheet listing Bluetooth devices; tapping one connects to it.
 /// Sources: paired devices (default), an active scan, or a manually typed MAC address.
@@ -131,10 +132,7 @@ class _DeviceSheetState extends State<_DeviceSheet> {
                 future: _devices,
                 builder: (context, snap) {
                   if (snap.connectionState != ConnectionState.done) {
-                    return const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
+                    return const ListSkeleton(rows: 3);
                   }
                   final list = snap.data ?? [];
                   final error = snap.error?.toString() ?? link.lastError;

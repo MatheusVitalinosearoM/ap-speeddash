@@ -8,6 +8,7 @@ import '../widgets/common.dart';
 import '../widgets/device_sheet.dart';
 import '../widgets/gauges.dart';
 import '../widgets/rec_bar.dart';
+import '../widgets/skeleton.dart';
 import 'customize_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -26,7 +27,19 @@ class DashboardScreen extends StatelessWidget {
           child: Stack(children: [
             ListView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 100),
-              children: link.isConnected ? _live(context, link) : _onboarding(context, link),
+              children: link.isConnected
+                  ? _live(context, link)
+                  : link.state == LinkState.connecting
+                      // skeleton of the live dashboard while the Bluetooth link opens
+                      ? [
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text('Conectando a ${link.deviceName ?? 'Dash'}…',
+                                style: const TextStyle(color: SD.textDim)),
+                          ),
+                          const DashboardSkeleton(),
+                        ]
+                      : _onboarding(context, link),
             ),
             const Positioned(right: 20, bottom: 18, child: RecFab()),
           ]),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/dash_link.dart';
 import '../services/data_logger.dart';
+import 'ap_logo.dart';
 import '../theme.dart';
 
 /// App logo: speedometer mark + wordmark.
@@ -96,7 +97,7 @@ class DashHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
       child: Row(children: [
-        const SpeedDashLogo(compact: true),
+        const ApLogo(height: 30),
         const SizedBox(width: 8),
         ListenableBuilder(
           listenable: DataLogger.instance,

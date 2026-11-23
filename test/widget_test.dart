@@ -1,4 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:lottie/lottie.dart';
+import 'package:speeddash/models/user_profile.dart';
+import 'package:speeddash/screens/auth/login_screen.dart';
+import 'package:speeddash/services/auth_service.dart';
+import 'package:speeddash/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speeddash/models/custom_hud.dart';
@@ -208,6 +215,55 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SettingsScreen())));
     await tester.pump();
     expect(find.byType(RecFab), findsNothing);
+  });
+
+  test('Local auth: sign up, sign out, sign in, wrong password and duplicate e-mail', () async {
+    SharedPreferences.setMockInitialValues({});
+    final a = LocalAuthService();
+    await a.init();
+    expect(a.isSignedIn, isFalse);
+    final p = UserProfile(name: 'Mateus Teste', email: 'Mateus@Exemplo.com', carBrand: 'Volkswagen', carModel: 'Gol');
+    await a.signUp(p, 'segredo1');
+    expect(a.isSignedIn, isTrue);
+    expect(a.currentUser!.email, 'mateus@exemplo.com');
+    await a.signOut();
+    expect(a.isSignedIn, isFalse);
+    await expectLater(a.signIn('mateus@exemplo.com', 'errada'), throwsA(isA<AuthException>()));
+    await a.signIn('MATEUS@exemplo.com', 'segredo1');
+    expect(a.currentUser!.carLabel, 'Volkswagen Gol');
+    await expectLater(a.signUp(UserProfile(name: 'Outro', email: 'mateus@exemplo.com'), '123456'),
+        throwsA(isA<AuthException>()));
+    // session survives an app restart
+    final b = LocalAuthService();
+    await b.init();
+    expect(b.currentUser?.name, 'Mateus Teste');
+  });
+
+  test('Lottie animations are valid', () async {
+    for (final f in ['assets/lottie/loading.json', 'assets/lottie/success.json']) {
+      final bytes = File(f).readAsBytesSync();
+      final comp = await LottieComposition.fromBytes(bytes);
+      expect(comp.duration.inMilliseconds, greaterThan(0), reason: f);
+    }
+  });
+
+  testWidgets('Login and sign-up screens render on a phone', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(MaterialApp(theme: SD.theme(), home: const LoginScreen()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Criar conta'), findsOneWidget);
+    await tester.tap(find.text('Criar conta'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Seus dados'), findsOneWidget);
+    // step validation blocks an empty form
+    await tester.tap(find.text('Continuar'));
+    await tester.pump();
+    expect(find.text('Informe seu nome.'), findsOneWidget);
   });
 
   test('Every ready-made model has a valid editable template', () {

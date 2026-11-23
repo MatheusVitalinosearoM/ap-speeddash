@@ -8,6 +8,7 @@ import '../services/dash_link.dart' show canDataKeys;
 import '../services/data_logger.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/skeleton.dart';
 
 String _date(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year} '
@@ -269,7 +270,20 @@ class _LogDetailScreenState extends State<LogDetailScreen> {
         future: _samples,
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
+            // skeleton of the summary + charts while the CSV loads
+            return ListView(padding: const EdgeInsets.all(20), children: const [
+              Shimmer(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Skeleton(width: 220, height: 12),
+                  SizedBox(height: 16),
+                  Skeleton(height: 150, radius: 20),
+                  SizedBox(height: 14),
+                  Skeleton(height: 180, radius: 20),
+                  SizedBox(height: 14),
+                  Skeleton(height: 180, radius: 20),
+                ]),
+              ),
+            ]);
           }
           final data = snap.data ?? [];
           if (data.isEmpty) {

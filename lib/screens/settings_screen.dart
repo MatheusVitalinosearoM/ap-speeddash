@@ -7,8 +7,10 @@ import '../widgets/common.dart';
 import '../widgets/device_sheet.dart';
 import '../widgets/color_picker.dart';
 import 'terminal_screen.dart';
+import '../services/auth_service.dart';
+import 'auth/profile_screen.dart';
 
-const appVersion = '1.7.0';
+const appVersion = '1.8.0';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -31,6 +33,53 @@ class SettingsScreen extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 18),
+          // account card: customer, car and ECU (or invitation to sign in when guest)
+          ListenableBuilder(
+            listenable: auth,
+            builder: (context, _) {
+              final u = auth.currentUser;
+              return Material(
+                color: SD.surface,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => u != null
+                      ? Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()))
+                      : auth.signOut(), // leaves guest mode -> login screen
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(children: [
+                      CircleAvatar(
+                        radius: 22,
+                        backgroundColor: u != null ? SD.accent : SD.surfaceHigh,
+                        child: u != null
+                            ? Text(u.firstName.isEmpty ? '?' : u.firstName[0].toUpperCase(),
+                                style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900))
+                            : const Icon(Icons.person_outline, color: SD.textDim),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(u?.name ?? 'Entrar ou criar conta',
+                              style: const TextStyle(color: SD.text, fontWeight: FontWeight.w700, fontSize: 16)),
+                          Text(
+                            u != null
+                                ? [u.carLabel, '${u.ecuBrand} ${u.ecuModel}'.trim()].where((s) => s.isNotEmpty).join(' · ')
+                                : 'Você está usando sem conta',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: SD.textFaint, fontSize: 12.5),
+                          ),
+                        ]),
+                      ),
+                      const Icon(Icons.chevron_right, color: SD.textFaint),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             decoration: BoxDecoration(

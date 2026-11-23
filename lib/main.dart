@@ -1,17 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'nav.dart';
+import 'screens/auth/login_screen.dart';
+import 'screens/auth/splash_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/logs_screen.dart';
 import 'screens/panel_screen.dart';
 import 'screens/settings_screen.dart';
+import 'services/auth_service.dart';
 import 'services/dash_layout.dart';
 import 'services/dash_link.dart';
 import 'services/data_logger.dart';
 import 'services/hud_library.dart';
 import 'theme.dart';
-
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,16 +24,30 @@ Future<void> main() async {
     statusBarIconBrightness: Brightness.light,
     systemNavigationBarColor: SD.bg,
   ));
-  await AppTheme.instance.init();
-  await DashLink.instance.init();
-  await DataLogger.instance.init();
-  await DashLayout.instance.init();
-  await HudLibrary.instance.init();
+  await AppTheme.instance.init(); // theme first, so the splash already has the right colors
   runApp(const SpeedDashApp());
 }
 
-class SpeedDashApp extends StatelessWidget {
+/// Starts every service while the splash is on screen (at least ~1.4 s so the
+/// brand animation is seen, never blocking longer than the real work).
+Future<void> boot() async {
+  final minSplash = Future<void>.delayed(const Duration(milliseconds: 1400));
+  await auth.init();
+  await DataLogger.instance.init();
+  await DashLayout.instance.init();
+  await HudLibrary.instance.init();
+  await DashLink.instance.init(); // last: may auto-connect to the saved Dash
+  await minSplash;
+}
+
+class SpeedDashApp extends StatefulWidget {
   const SpeedDashApp({super.key});
+  @override
+  State<SpeedDashApp> createState() => _SpeedDashAppState();
+}
+
+class _SpeedDashAppState extends State<SpeedDashApp> {
+  late final Future<void> _boot = boot();
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +58,17 @@ class SpeedDashApp extends StatelessWidget {
         title: 'AP SpeedDash',
         debugShowCheckedModeBanner: false,
         theme: SD.theme(),
-        home: const HomeShell(),
+        home: FutureBuilder<void>(
+          future: _boot,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) return const SplashScreen();
+            // Signed in (or guest) -> app; otherwise -> login. Reacts to sign-in/out.
+            return ListenableBuilder(
+              listenable: auth,
+              builder: (_, _) => (auth.isSignedIn || auth.isGuest) ? const HomeShell() : const LoginScreen(),
+            );
+          },
+        ),
       ),
     );
   }
