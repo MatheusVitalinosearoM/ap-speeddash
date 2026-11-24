@@ -82,6 +82,8 @@ class HudLibrary extends ChangeNotifier {
     if (spec.isEmpty || spec == defaultHudSpec) return;
     final norm = hudSpecString(parseHudSpec(spec));
     if (huds.any((h) => hudSpecString(parseHudSpec(h.spec)) == norm)) return;
+    // a ready-made grid model on the DVD is not a personal HUD: do not copy it
+    if (gridModels.any((g) => hudSpecString(parseHudSpec(g.spec)) == norm)) return;
     final h = await put(draft(name: 'HUD do DVD', spec: norm));
     activeId ??= h.id;
     await _save();

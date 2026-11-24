@@ -53,13 +53,14 @@ inline int hudChannelIndex(const String &key) {
 static const uint8_t HUDC_COLS = 4, HUDC_ROWS = 4, HUDC_MAX = 10;
 static const int HUDC_X0 = 8, HUDC_Y0 = 36, HUDC_CW = 76, HUDC_CH = 49;
 
-enum : uint8_t { HUDC_NUMBER = 0, HUDC_BAR = 1, HUDC_ARC = 2 };
+// LEDS: row of LED blocks (shift-light look, no number). SEG7: value in 7-segment digits.
+enum : uint8_t { HUDC_NUMBER = 0, HUDC_BAR = 1, HUDC_ARC = 2, HUDC_LEDS = 3, HUDC_SEG7 = 4 };
 
 struct HudWidget {
   uint8_t ch;        // index into HUD_CHANNELS
   uint8_t col, row;  // top-left cell
   uint8_t w, h;      // span in cells
-  uint8_t style;     // HUDC_NUMBER | HUDC_BAR | HUDC_ARC
+  uint8_t style;     // HUDC_NUMBER | HUDC_BAR | HUDC_ARC | HUDC_LEDS | HUDC_SEG7
   uint8_t color;     // 0 = HUD accent, k = ACCENTS[k-1] (own color per block)
 };
 
@@ -98,7 +99,7 @@ inline int parseHudSpec(const String &spec, HudWidget *out) {
     int col = f[0], row = f[1], w = f[2], h = f[3], style = f[4], color = f[5];
     if (color < 0 || color > 32) return -1;
     if (col < 0 || row < 0 || w < 1 || h < 1 || col + w > HUDC_COLS || row + h > HUDC_ROWS) return -1;
-    if (style < HUDC_NUMBER || style > HUDC_ARC) return -1;
+    if (style < HUDC_NUMBER || style > HUDC_SEG7) return -1;
     for (int r = row; r < row + h; r++)
       for (int c = col; c < col + w; c++) {
         if (used[r][c]) return -1;

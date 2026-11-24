@@ -11,7 +11,7 @@ import '../services/auth_service.dart';
 import 'auth/profile_screen.dart';
 import '../widgets/rename_dash.dart';
 
-const appVersion = '1.8.4';
+const appVersion = '1.9.0';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});

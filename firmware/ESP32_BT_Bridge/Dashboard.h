@@ -752,12 +752,86 @@ private:
     return 0;
   }
 
-  static void formatValue(const HudChannel &c, float v, char *out, size_t n) {
+  static void formatValue(const HudChannel &c, float v, char *out, size_t n, bool seg7 = false) {
     const String k = c.key;
     if (k == "gear")                    { if (v < 0.5f) snprintf(out, n, "N"); else snprintf(out, n, "%d", (int)lroundf(v)); return; }
     if (k == "twoStep" || k == "fan")   { snprintf(out, n, v >= 0.5f ? "ON" : "OFF"); return; }
-    snprintf(out, n, "%.*f", c.decimals, v);
+    // 7-segment digits look like an old gauge: whole numbers unless the value is small
+    int dec = (seg7 && fabsf(v) >= 10) ? 0 : c.decimals;
+    snprintf(out, n, "%.*f", dec, v);
   }
+
+  // ---- 7-segment digits (HUDC_SEG7): unlit segments stay dim, like a real display.
+  //      Segment bits: a=1 b=2 c=4 d=8 e=16 f=32 g=64
+  static uint8_t segBits(char ch) {
+    static const uint8_t digits[] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+    if (ch >= '0' && ch <= '9') return digits[ch - '0'];
+    switch (ch) {
+      case '-': return 0x40;
+      case 'N': return 0x37;
+      case 'O': return 0x3F;
+      case 'F': return 0x71;
+      default:  return 0;
+    }
+  }
+
+  static uint16_t dimColor(uint16_t c) {   // ~18 % brightness, for unlit segments
+    uint16_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+    return ((r * 3 / 16) << 11) | ((g * 3 / 16) << 5) | (b * 3 / 16);
+  }
+
+  void seg7Digit(int x, int y, int w, int h, uint8_t bits, uint16_t on, uint16_t off) {
+    int t = max(2, min(w, h) / 6), hh = h / 2;
+    struct { int x, y, w, h; } s[7] = {
+      { x + t, y, w - 2 * t, t },                       // a
+      { x + w - t, y + t, t, hh - t - t / 2 },          // b
+      { x + w - t, y + hh + t / 2, t, hh - t - t / 2 }, // c
+      { x + t, y + h - t, w - 2 * t, t },               // d
+      { x, y + hh + t / 2, t, hh - t - t / 2 },         // e
+      { x, y + t, t, hh - t - t / 2 },                  // f
+      { x + t, y + hh - t / 2, w - 2 * t, t },          // g
+    };
+    for (int i = 0; i < 7; i++)
+      tv.fillRoundRect(s[i].x, s[i].y, s[i].w, s[i].h, t / 2, (bits >> i) & 1 ? on : off);
+  }
+
+  void seg7Text(const char *txt, int bx, int by, int bw, int bh, uint16_t color) {
+    int digits = 0, dots = 0;
+    for (const char *p = txt; *p; p++) (*p == '.') ? dots++ : digits++;
+    if (!digits) return;
+    int gap = max(2, bw / 40);
+    int dw = min((bw - dots * 6) / digits - gap, bh * 6 / 10);   // digit keeps a 0.6 aspect
+    int dh = min(bh, dw * 5 / 3);
+    int total = digits * (dw + gap) + dots * 6 - gap;
+    int x = bx + (bw - total) / 2, y = by + (bh - dh) / 2;
+    uint16_t off = dimColor(color);
+    for (const char *p = txt; *p; p++) {
+      if (*p == '.') {
+        int d = max(2, dw / 6);
+        tv.fillRect(x + 1, y + dh - d, d, d, color);
+        x += 6;
+        continue;
+      }
+      seg7Digit(x, y, dw, dh, segBits(*p), color, off);
+      x += dw + gap;
+    }
+  }
+
+  // ---- LED row (HUDC_LEDS): only the LEDs that change are repainted.
+  template <typename F>
+  void ledRow(int x, int y, int w, int h, int segs, int lit, int &last, F colorOf) {
+    lit = constrain(lit, 0, segs);
+    if (lit == last) return;
+    int from = (last < 0) ? 0 : min(lit, last);
+    int to   = (last < 0) ? segs : max(lit, last);
+    const int gap = 3;
+    int sw = (w - (segs - 1) * gap) / segs;
+    for (int i = from; i < to; i++)
+      tv.fillRoundRect(x + i * (sw + gap), y, sw, h, 2, i < lit ? colorOf(i) : COL_OFF);
+    last = lit;
+  }
+
+  static int ledCount(int w) { return constrain(w / 14, 6, 24); }
 
   // Largest font whose text fits the box (7-segment only for plain numbers).
   const lgfx::IFont *fitFont(const char *txt, int w, int h) {
@@ -802,13 +876,44 @@ private:
       float v = 0;
       bool has = valueFn && valueFn(w.ch, v);
       char txt[12];
-      if (has) formatValue(c, v, txt, sizeof txt);
+      if (has) formatValue(c, v, txt, sizeof txt, w.style == HUDC_SEG7);
       else snprintf(txt, sizeof txt, "--");
 
       uint16_t alert = has ? customAlert(c, v, e, s) : 0;
       // own block color (0 = follow the HUD accent; the value text stays white then)
       uint16_t own = (w.color && w.color <= ACCENT_COUNT) ? ACCENTS[w.color - 1].color : accent;
       uint16_t color = !has ? COL_LABEL : (alert ? alert : (w.color ? own : COL_VALUE));
+      // 7-segment digits are always colored (white segments look odd)
+      if (w.style == HUDC_SEG7 && has && !alert) color = own;
+
+      float maxV0 = (strcmp(c.key, "rpm") == 0) ? (float)s.rpmMax : c.maxV;
+      float frac0 = has ? constrain((v - c.minV) / (maxV0 - c.minV), 0.0f, 1.0f) : 0.0f;
+
+      if (w.style == HUDC_LEDS) {   // LED row only, no number
+        Box b = cellBox(w);
+        int segs = ledCount(b.w - 10);
+        bool isRpm = strcmp(c.key, "rpm") == 0;
+        uint16_t flat = alert ? alert : own;
+        if (!isRpm && cc.bar.color != flat) { cc.lit = -1; cc.bar.color = flat; }
+        int top = b.y + 14, hgt = max(4, b.h - 14 - 6);
+        ledRow(b.x + 5, top, b.w - 10, hgt, segs, (int)(segs * frac0 + 0.5f), cc.lit, [&](int k) {
+          if (!isRpm) return flat;
+          uint16_t rc = rpmColor((long)(k + 1) * s.rpmMax / segs, s);
+          return rc == accent ? own : rc;
+        });
+        continue;
+      }
+
+      if (w.style == HUDC_SEG7) {
+        if (strcmp(txt, cc.text) != 0 || color != cc.color) {
+          Box vb = valueBox(w);
+          tv.fillRect(vb.x, vb.y, vb.w, vb.h, COL_BG);
+          seg7Text(txt, vb.x, vb.y, vb.w, vb.h, color);
+          strncpy(cc.text, txt, sizeof cc.text);
+          cc.color = color;
+        }
+        continue;
+      }
 
       // value text
       if (strcmp(txt, cc.text) != 0 || color != cc.color) {

@@ -269,6 +269,40 @@ class _HudPainter extends CustomPainter {
       old.p.temp != p.temp || old.p.rpmMax != p.rpmMax || old.p.rpmLimit != p.rpmLimit;
 }
 
+/// Gallery card for a model built on the custom grid (preview drawn from its spec).
+class GridModelCard extends StatelessWidget {
+  final GridModel model;
+  final Color accent;
+  final bool selected;
+  final VoidCallback onTap, onEdit;
+  const GridModelCard({
+    super.key,
+    required this.model,
+    required this.accent,
+    required this.selected,
+    required this.onTap,
+    required this.onEdit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _ModelCardFrame(
+      title: model.title,
+      subtitle: model.subtitle,
+      selected: selected,
+      onTap: onTap,
+      onEdit: onEdit,
+      preview: AspectRatio(
+        aspectRatio: 4 / 3,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: CustomPaint(painter: CustomHudPainter(widgets: parseHudSpec(model.spec), accent: accent)),
+        ),
+      ),
+    );
+  }
+}
+
 /// Grid card used in the HUD gallery.
 class HudCard extends StatelessWidget {
   final HudModel model;
@@ -287,6 +321,47 @@ class HudCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _ModelCardFrame(
+      title: model.title,
+      subtitle: model.subtitle,
+      selected: selected,
+      onTap: onTap,
+      onEdit: onEdit,
+      preview: model.id == 6
+          ? AspectRatio(
+              aspectRatio: 4 / 3,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: CustomPaint(
+                  painter: CustomHudPainter(
+                    widgets: parseHudSpec(DashLink.instance.config.hudSpec ?? defaultHudSpec),
+                    accent: accent,
+                  ),
+                ),
+              ),
+            )
+          : HudPreview(hud: model.id, accent: accent),
+    );
+  }
+}
+
+class _ModelCardFrame extends StatelessWidget {
+  final String title, subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+  final Widget preview;
+  const _ModelCardFrame({
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+    required this.onEdit,
+    required this.preview,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Material(
       color: SD.surfaceHigh,
       borderRadius: BorderRadius.circular(16),
@@ -301,28 +376,12 @@ class HudCard extends StatelessWidget {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             // the preview takes the space left by the texts, so the card never overflows
-            Expanded(
-              child: Center(
-                child: model.id == 6
-                    ? AspectRatio(
-                        aspectRatio: 4 / 3,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: CustomPaint(
-                            painter: CustomHudPainter(
-                              widgets: parseHudSpec(DashLink.instance.config.hudSpec ?? defaultHudSpec),
-                              accent: accent,
-                            ),
-                          ),
-                        ),
-                      )
-                    : HudPreview(hud: model.id, accent: accent),
-              ),
-            ),
+            Expanded(child: Center(child: preview)),
             const SizedBox(height: 8),
             Row(children: [
               Expanded(
-                child: Text(model.title,
+                child: Text(title,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: SD.text, fontWeight: FontWeight.w700, fontSize: 14)),
               ),
               if (selected) Icon(Icons.check_circle, color: SD.accent, size: 18),
@@ -336,7 +395,7 @@ class HudCard extends StatelessWidget {
                   ),
                 ),
             ]),
-            Text(model.subtitle,
+            Text(subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: SD.textFaint, fontSize: 11.5)),

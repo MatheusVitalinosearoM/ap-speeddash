@@ -103,6 +103,25 @@ class _PanelScreenState extends State<PanelScreen> {
                           HudLibrary.instance.draft(name: 'Meu ${m.title}', spec: hudTemplates[m.id]!),
                         ),
                       ),
+                    // models built on the custom grid (light: just a layout string)
+                    for (final g in gridModels)
+                      GridModelCard(
+                        model: g,
+                        accent: hudAccentColor(cfg.accent),
+                        selected: enabled && cfg.hud == 6 && cfg.hudSpec == g.spec,
+                        onTap: () async {
+                          if (!enabled) {
+                            showSnack(context, 'Conecte a Dash para aplicar o HUD');
+                            return;
+                          }
+                          await link.send('/hudc set ${g.spec}');
+                          if (context.mounted) showSnack(context, '"${g.title}" no DVD');
+                        },
+                        onEdit: () => _openEditor(
+                          context,
+                          HudLibrary.instance.draft(name: 'Meu ${g.title}', spec: g.spec),
+                        ),
+                      ),
                   ],
                 ),
               ),

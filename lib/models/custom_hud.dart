@@ -10,10 +10,43 @@ import 'channels.dart';
 const hudCols = 4, hudRows = 4, hudMaxWidgets = 10;
 const hudX0 = 8.0, hudY0 = 36.0, hudCellW = 76.0, hudCellH = 49.0;
 
-enum HudStyle { number, bar, arc }
+/// leds = row of LED blocks (shift-light look, no number); seg7 = 7-segment digits.
+/// Order = firmware HUDC_* values (the index goes in the spec).
+enum HudStyle { number, bar, arc, leds, seg7 }
 
 // Short labels: they sit side by side in a segmented button on a phone screen.
-const hudStyleNames = {HudStyle.number: 'Número', HudStyle.bar: 'Barra', HudStyle.arc: 'Arco'};
+const hudStyleNames = {
+  HudStyle.number: 'Número',
+  HudStyle.bar: 'Barra',
+  HudStyle.arc: 'Arco',
+  HudStyle.leds: 'LEDs',
+  HudStyle.seg7: '7 seg',
+};
+
+/// Extra ready-made models built on the custom grid: light (no firmware code per
+/// model) and editable like any personal HUD. Applying one sends /hudc set.
+class GridModel {
+  final String title, subtitle, spec;
+  const GridModel(this.title, this.subtitle, this.spec);
+}
+
+const gridModels = [
+  GridModel('Arrancada', 'Shift light, marcha e 2-step',
+      'rpm,0,0,4,1,3,0;gear,0,1,2,2,0,0;rpm,2,1,2,1,0,0;tps,2,2,2,1,1,0;'
+          'map,0,3,1,1,0,0;lambda,1,3,1,1,0,2;twoStep,2,3,1,1,0,0;temp,3,3,1,1,0,0'),
+  GridModel('Pista', 'LEDs, velocidade e marcha',
+      'rpm,0,0,4,1,3,0;speed,0,1,1,2,0,0;gear,1,1,2,2,0,0;lambda,3,1,1,1,0,2;temp,3,2,1,1,0,0;'
+          'oil,0,3,1,1,0,0;fuel,1,3,1,1,0,0;batt,2,3,1,1,0,0;tps,3,3,1,1,1,0'),
+  GridModel('Turbo', 'Arco grande de pressão (MAP)',
+      'map,0,0,4,3,2,0;rpm,0,3,1,1,0,7;tps,1,3,2,1,1,0;lambda,3,3,1,1,0,2'),
+  GridModel('Diagnóstico', 'Pressões, temperaturas e sondas',
+      'oil,0,0,2,1,1,0;fuel,2,0,2,1,1,0;water,0,1,2,1,1,0;batt,2,1,2,1,1,0;airT,0,2,2,1,1,0;'
+          'temp,2,2,2,1,1,0;oilT,0,3,1,1,1,0;lambda,1,3,1,1,1,0;egt,2,3,1,1,1,0;injA,3,3,1,1,1,0'),
+  GridModel('Noturno', 'Tudo em vermelho, não ofusca',
+      'rpm,0,0,4,2,0,8;rpm,0,2,4,1,3,8;tps,0,3,2,1,0,8;temp,2,3,2,1,0,8'),
+  GridModel('Retrô', 'Dígitos de 7 segmentos',
+      'rpm,0,0,4,2,4,3;rpm,0,2,4,1,3,3;tps,0,3,2,1,4,3;temp,2,3,2,1,4,3'),
+];
 
 /// Accent colors known by the ESP32, in firmware order (ACCENTS in Dashboard.h).
 /// A block color k > 0 means ACCENTS[k-1]; 0 means "follow the HUD accent".
@@ -113,6 +146,15 @@ const hudPreviewValues = <String, double>{
   'cut': 0, 'fan': 1,
 };
 
+/// Value text for 7-segment blocks (same rule as the firmware): whole numbers from 10 up.
+String seg7Text(String ch, double v) {
+  final c = channelById[ch];
+  if (c == null) return '';
+  if (ch == 'gear') return v < 0.5 ? 'N' : '${v.round()}';
+  if (ch == 'twoStep' || ch == 'fan') return v >= 0.5 ? 'ON' : 'OFF';
+  return v.abs() >= 10 ? v.round().toString() : v.toStringAsFixed(c.decimals);
+}
+
 /// Draws a custom HUD the way the ESP32 does (same 320x240 geometry), scaled to the widget.
 class CustomHudPainter extends CustomPainter {
   final List<HudWidgetSpec> widgets;
@@ -177,12 +219,32 @@ class CustomHudPainter extends CustomPainter {
     _text(canvas, label, Offset(b.left + 5, b.top + 9), 8, const Color(0xFFC6C6C6), align: TextAlign.left, maxW: b.width - 8);
 
     final v = hudPreviewValues[w.ch] ?? 0;
-    final txt = ch.text(v);
+    final txt = w.style == HudStyle.seg7 ? seg7Text(w.ch, v) : ch.text(v);
     final max = w.ch == 'rpm' ? rpmMax.toDouble() : ch.max;
     final frac = ((v - ch.min) / (max - ch.min)).clamp(0.0, 1.0);
     Color color(double at) => w.ch == 'rpm'
         ? (at >= rpmLimit ? const Color(0xFFFF2020) : (at >= rpmLimit * 0.8 ? const Color(0xFFFFFF00) : accent))
         : accent;
+
+    if (w.style == HudStyle.leds) {
+      final segs = (((b.width - 10) / 14).floor()).clamp(6, 24);
+      const gap = 3.0;
+      final sw = ((b.width - 10) - (segs - 1) * gap) / segs;
+      final top = b.top + 14, h = math.max(4.0, b.height - 14 - 6);
+      final lit = (segs * frac).round();
+      for (var k = 0; k < segs; k++) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(b.left + 5 + k * (sw + gap), top, sw, h), const Radius.circular(2)),
+          Paint()..color = k < lit ? color((k + 1) * max / segs) : const Color(0xFF212121),
+        );
+      }
+      return;
+    }
+
+    if (w.style == HudStyle.seg7) {
+      _seg7(canvas, txt, Rect.fromLTRB(b.left + 4, b.top + 14, b.right - 4, b.bottom - 4), own ?? accent);
+      return;
+    }
 
     if (w.style == HudStyle.arc) {
       final r1 = math.min(b.width, b.height - 12) / 2 - 3;
@@ -211,6 +273,49 @@ class CustomHudPainter extends CustomPainter {
       }
     }
   }
+
+  /// 7-segment digits, same geometry as seg7Text() in the firmware.
+  void _seg7(Canvas canvas, String txt, Rect box, Color color) {
+    final digits = txt.split('').where((c) => c != '.').length;
+    final dots = txt.length - digits;
+    if (digits == 0) return;
+    final gap = math.max(2.0, box.width / 40);
+    final dw = math.min((box.width - dots * 6) / digits - gap, box.height * 0.6);
+    final dh = math.min(box.height, dw * 5 / 3);
+    final total = digits * (dw + gap) + dots * 6 - gap;
+    var x = box.left + (box.width - total) / 2;
+    final y = box.top + (box.height - dh) / 2;
+    final off = Color.lerp(Colors.black, color, 0.18)!;
+    final t = math.max(2.0, math.min(dw, dh) / 6), hh = dh / 2;
+    for (final ch in txt.split('')) {
+      if (ch == '.') {
+        final d = math.max(2.0, dw / 6);
+        canvas.drawRect(Rect.fromLTWH(x + 1, y + dh - d, d, d), Paint()..color = color);
+        x += 6;
+        continue;
+      }
+      final bits = _segBits[ch] ?? 0;
+      final segs = [
+        Rect.fromLTWH(x + t, y, dw - 2 * t, t), // a
+        Rect.fromLTWH(x + dw - t, y + t, t, hh - t - t / 2), // b
+        Rect.fromLTWH(x + dw - t, y + hh + t / 2, t, hh - t - t / 2), // c
+        Rect.fromLTWH(x + t, y + dh - t, dw - 2 * t, t), // d
+        Rect.fromLTWH(x, y + hh + t / 2, t, hh - t - t / 2), // e
+        Rect.fromLTWH(x, y + t, t, hh - t - t / 2), // f
+        Rect.fromLTWH(x + t, y + hh - t / 2, dw - 2 * t, t), // g
+      ];
+      for (var i = 0; i < 7; i++) {
+        canvas.drawRRect(RRect.fromRectAndRadius(segs[i], Radius.circular(t / 2)),
+            Paint()..color = (bits >> i) & 1 == 1 ? color : off);
+      }
+      x += dw + gap;
+    }
+  }
+
+  static const _segBits = {
+    '0': 0x3F, '1': 0x06, '2': 0x5B, '3': 0x4F, '4': 0x66, '5': 0x6D, '6': 0x7D, '7': 0x07, '8': 0x7F,
+    '9': 0x6F, '-': 0x40, 'N': 0x37, 'O': 0x3F, 'F': 0x71,
+  };
 
   void _fitText(Canvas canvas, String s, Rect box, Color color) {
     var size = box.height * 0.9;

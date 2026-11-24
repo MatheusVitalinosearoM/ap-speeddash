@@ -299,6 +299,36 @@ void main() {
     }
   });
 
+  test('Grid models are valid layouts and round-trip like the firmware', () {
+    expect(gridModels.length, 6);
+    for (final g in gridModels) {
+      final w = parseHudSpec(g.spec);
+      expect(validateHud(w), isNull, reason: g.title);
+      expect(hudSpecString(w), g.spec, reason: g.title); // same string the ESP32 echoes back
+      expect(g.spec.length, lessThan(300), reason: g.title); // fits the firmware command buffer
+    }
+    expect(parseHudSpec(gridModels.last.spec).first.style, HudStyle.seg7);
+    expect(seg7Text('rpm', 5400), '5400');
+    expect(seg7Text('tps', 62.3), '62');
+    expect(seg7Text('lambda', 0.876), '0.876');
+    expect(seg7Text('gear', 0), 'N');
+  });
+
+  testWidgets('Editor shows the 5 block styles on a phone and paints LEDs / 7 seg', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final hud = SavedHud(id: 'r', name: 'Retro', spec: gridModels.last.spec);
+    await tester.pumpWidget(MaterialApp(home: HudEditorScreen(hud: hud)));
+    final canvas = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CustomHudPainter);
+    await tester.tapAt(tester.getTopLeft(canvas) + const Offset(60, 60));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('7 seg'), findsOneWidget);
+    expect(find.text('LEDs'), findsOneWidget);
+  });
+
   test('Block color and HUD accent colors', () {
     final w = parseHudSpec('rpm,0,0,2,2,2,8')..addAll(parseHudSpec('tps,2,0,1,1,0')); // 7th field optional
     expect(w[0].color, 8);
