@@ -239,6 +239,32 @@ void main() {
     expect(b.currentUser?.name, 'Mateus Teste');
   });
 
+  test('Session expires after the idle period and asks for login again', () async {
+    SharedPreferences.setMockInitialValues({});
+    var clock = DateTime(2026, 11, 1, 10);
+    final a = LocalAuthService()..now = (() => clock);
+    await a.init();
+    await a.signUp(UserProfile(name: 'Teste', email: 't@t.com'), 'segredo1');
+    expect(a.sessionDays, 7);
+    // 6 days later: still signed in (and the clock is refreshed)
+    clock = clock.add(const Duration(days: 6));
+    expect(await a.checkExpiry(), isFalse);
+    expect(a.isSignedIn, isTrue);
+    // another 8 days idle: expired
+    clock = clock.add(const Duration(days: 8));
+    final b = LocalAuthService()..now = (() => clock);
+    await b.init(); // app opened again
+    expect(b.isSignedIn, isFalse);
+    expect(b.sessionExpired, isTrue);
+    expect(b.lastEmail, 't@t.com');
+    // "never" keeps the session
+    await b.signIn('t@t.com', 'segredo1');
+    await b.setSessionDays(0);
+    clock = clock.add(const Duration(days: 400));
+    expect(await b.checkExpiry(), isFalse);
+    expect(b.isSignedIn, isTrue);
+  });
+
   test('Lottie animations are valid', () async {
     for (final f in ['assets/lottie/loading.json', 'assets/lottie/success.json']) {
       final bytes = File(f).readAsBytesSync();

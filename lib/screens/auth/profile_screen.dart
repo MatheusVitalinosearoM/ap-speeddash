@@ -62,6 +62,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ]),
           ),
+          // session expiry setting
+          ListenableBuilder(
+            listenable: auth,
+            builder: (context, _) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Row(children: [
+                const Icon(Icons.lock_clock_outlined, color: SD.textDim, size: 20),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('Pedir login após', style: TextStyle(color: SD.textDim)),
+                ),
+                DropdownButton<int>(
+                  value: auth.sessionDays,
+                  dropdownColor: SD.surfaceHigh,
+                  underline: const SizedBox(),
+                  items: [
+                    for (final d in AuthService.sessionOptions)
+                      DropdownMenuItem(
+                        value: d,
+                        child: Text(d == 0 ? 'Nunca' : (d == 1 ? '1 dia sem uso' : '$d dias sem uso')),
+                      ),
+                  ],
+                  onChanged: (d) => auth.setSessionDays(d ?? 7),
+                ),
+              ]),
+            ),
+          ),
           Expanded(
             child: TabBarView(children: [
               ListView(padding: const EdgeInsets.all(16), children: [

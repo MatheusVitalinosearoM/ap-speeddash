@@ -13,7 +13,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _email = TextEditingController();
+  final _email = TextEditingController(text: auth.lastEmail ?? '');
   final _password = TextEditingController();
   bool _busy = false, _hide = true;
   String? _error;
@@ -57,6 +57,25 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 4),
                   const Text('Acesse sua conta para sincronizar seu carro e sua Dash.',
                       style: TextStyle(color: SD.textDim)),
+                  if (auth.sessionExpired) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: SD.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: SD.yellow.withValues(alpha: 0.6)),
+                      ),
+                      child: const Row(children: [
+                        Icon(Icons.lock_clock_outlined, color: SD.yellow),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text('Sua sessão expirou por inatividade. Entre novamente.',
+                              style: TextStyle(color: SD.text)),
+                        ),
+                      ]),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                   TextField(
                     controller: _email,

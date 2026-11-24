@@ -46,8 +46,27 @@ class SpeedDashApp extends StatefulWidget {
   State<SpeedDashApp> createState() => _SpeedDashAppState();
 }
 
-class _SpeedDashAppState extends State<SpeedDashApp> {
+class _SpeedDashAppState extends State<SpeedDashApp> with WidgetsBindingObserver {
   late final Future<void> _boot = boot();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Session: remember when the app was last used; coming back after too long asks for login.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.paused) unawaited(auth.touch());
+    if (s == AppLifecycleState.resumed) unawaited(auth.checkExpiry());
+  }
 
   @override
   Widget build(BuildContext context) {
