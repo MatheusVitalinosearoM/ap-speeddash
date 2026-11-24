@@ -9,8 +9,9 @@ import '../widgets/color_picker.dart';
 import 'terminal_screen.dart';
 import '../services/auth_service.dart';
 import 'auth/profile_screen.dart';
+import '../widgets/rename_dash.dart';
 
-const appVersion = '1.8.3';
+const appVersion = '1.8.4';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -139,7 +140,7 @@ class SettingsScreen extends StatelessWidget {
               _Tile(
                 icon: Icons.drive_file_rename_outline,
                 title: 'Nome do Bluetooth da Dash',
-                trailing: Text(link.isConnected ? (link.deviceName ?? '') : 'conecte primeiro',
+                trailing: Text(link.isConnected ? (link.boardName ?? link.deviceName ?? '') : 'conecte primeiro',
                     style: const TextStyle(color: SD.textFaint, fontSize: 12.5)),
                 onTap: () => link.isConnected
                     ? _renameDash(context)
@@ -220,57 +221,7 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  /// Renames the Dash's Bluetooth (ESP32 saves it and reboots; the app reconnects).
-  Future<void> _renameDash(BuildContext context) async {
-    final link = DashLink.instance;
-    final ctrl = TextEditingController(text: link.deviceName ?? '');
-    String? error;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: const Text('Nome do Bluetooth'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              maxLength: 24,
-              decoration: InputDecoration(
-                labelText: 'Novo nome',
-                hintText: 'Ex.: AP-Opala',
-                errorText: error,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const Text('A Dash reinicia e o app reconecta sozinho. Sem acentos.',
-                style: TextStyle(color: SD.textFaint, fontSize: 12.5)),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: () {
-                final e = DashLink.validateDeviceName(ctrl.text);
-                if (e != null) {
-                  setD(() => error = e);
-                } else {
-                  Navigator.pop(ctx, ctrl.text.trim());
-                }
-              },
-              child: const Text('Salvar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    ctrl.dispose();
-    if (name == null || name == link.deviceName) return;
-    try {
-      await link.renameDevice(name);
-      if (context.mounted) showSnack(context, 'Bluetooth agora se chama "$name"');
-    } catch (e) {
-      if (context.mounted) showSnack(context, e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
+  Future<void> _renameDash(BuildContext context) => showRenameDashDialog(context);
 
   /// App accent: ready-made colors or any color from the picker.
   Future<void> _pickAppColor(BuildContext context) async {

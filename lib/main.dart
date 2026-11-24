@@ -16,6 +16,7 @@ import 'services/dash_link.dart';
 import 'services/data_logger.dart';
 import 'services/hud_library.dart';
 import 'theme.dart';
+import 'widgets/rename_dash.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -84,7 +85,9 @@ class _SpeedDashAppState extends State<SpeedDashApp> with WidgetsBindingObserver
             // Signed in (or guest) -> app; otherwise -> login. Reacts to sign-in/out.
             return ListenableBuilder(
               listenable: auth,
-              builder: (_, _) => (auth.isSignedIn || auth.isGuest) ? const HomeShell() : const LoginScreen(),
+              builder: (_, _) => (auth.isSignedIn || auth.isGuest)
+                  ? const FirstNamingPrompt(child: HomeShell())
+                  : const LoginScreen(),
             );
           },
         ),

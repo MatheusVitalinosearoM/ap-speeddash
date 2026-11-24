@@ -288,6 +288,9 @@ class DashLink extends ChangeNotifier {
       await send('/rate $telemetryMs');
       await send('/status');
       await send('/hudc');
+      boardName = null;
+      await send('/nome'); // firmware >= 1.8.2 answers NOME,<name>
+
     } catch (e) {
       _conn = null;
       await _ble?.disconnect();
@@ -349,6 +352,34 @@ class DashLink extends ChangeNotifier {
   // ------------------------------------------------------------- rename
   Completer<String>? _renameReply;
 
+  /// Factory Bluetooth name of the firmware.
+  static const factoryName = 'ESP32-FT';
+
+  /// Name reported by the board itself (`NOME,` reply). Null with old firmware,
+  /// which cannot be renamed, so the app never offers it there.
+  String? boardName;
+
+  /// True when the connected Dash still has the factory name: the app offers a name.
+  bool get needsNaming => isConnected && boardName == factoryName;
+
+  /// Suggested Bluetooth name from the customer's car: "AP-Gol", "AP-Civic-Si"...
+  /// Accents are removed and only letters, digits and '-' are kept (max 24).
+  static String suggestName(String? carModel) {
+    const from = 'ÁÀÂÃÄáàâãäÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ';
+    const to = 'AAAAAaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn';
+    var s = (carModel ?? '').trim();
+    final b = StringBuffer();
+    for (final ch in s.split('')) {
+      final i = from.indexOf(ch);
+      b.write(i >= 0 ? to[i] : ch);
+    }
+    s = b.toString().replaceAll(RegExp(r'\s+'), '-').replaceAll(RegExp(r'[^A-Za-z0-9-]'), '');
+    s = s.replaceAll(RegExp(r'-+'), '-').replaceAll(RegExp(r'^-|-$'), '');
+    if (s.isEmpty) return 'AP-SpeedDash';
+    final name = 'AP-$s';
+    return name.length > 24 ? name.substring(0, 24) : name;
+  }
+
   /// Valid Bluetooth name for the Dash (same rule as the firmware): 1-24 printable
   /// ASCII characters, no accents. Returns an error message or null.
   static String? validateDeviceName(String name) {
@@ -383,6 +414,7 @@ class DashLink extends ChangeNotifier {
     await p.setString('deviceName', name);
     savedName = name;
     deviceName = name;
+    boardName = name;
     _addLog(LogDir.info, 'Nome alterado para "$name". Reconectando...');
     await disconnect(silent: true);
     state = LinkState.connecting;
@@ -422,6 +454,9 @@ class DashLink extends ChangeNotifier {
       _addLog(LogDir.rx, line, isData: true);
     } else if (line.startsWith('STATUS,')) {
       _parseStatus(line);
+      _addLog(LogDir.rx, line);
+    } else if (line.startsWith('NOME,')) {
+      boardName = line.substring(5).trim();
       _addLog(LogDir.rx, line);
     } else if (line.startsWith('HUDC,')) {
       config.hudSpec = line.substring(5);

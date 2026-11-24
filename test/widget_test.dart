@@ -351,6 +351,18 @@ void main() {
     expect(DashLink.validateDeviceName('Fusca Ônix'), isNotNull); // accent
   });
 
+  test('Suggested Bluetooth name comes from the car model', () {
+    expect(DashLink.suggestName('Gol'), 'AP-Gol');
+    expect(DashLink.suggestName('Civic Si'), 'AP-Civic-Si');
+    expect(DashLink.suggestName('Ônix Plus'), 'AP-Onix-Plus');
+    expect(DashLink.suggestName(''), 'AP-SpeedDash');
+    expect(DashLink.suggestName(null), 'AP-SpeedDash');
+    expect(DashLink.suggestName('Um modelo com nome bem comprido demais').length, 24);
+    for (final m in ['Gol', 'Ônix Plus', 'Fiat 147 / Spazio']) {
+      expect(DashLink.validateDeviceName(DashLink.suggestName(m)), isNull, reason: m);
+    }
+  });
+
   test('formatDuration and formatClock', () {
     expect(formatDuration(5), '05s');
     expect(formatDuration(125), '02m 05s');
