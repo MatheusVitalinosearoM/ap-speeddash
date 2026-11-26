@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
@@ -300,6 +301,10 @@ class DashLink extends ChangeNotifier {
   }
 
   Future<void> disconnect({bool silent = false}) async {
+    if (simulated) {
+      _stopSimulator();
+      if (!silent) _addLog(LogDir.info, 'Simulador desligado.');
+    }
     final ble = _ble;
     _ble = null;
     await _bleLineSub?.cancel();
@@ -347,6 +352,76 @@ class DashLink extends ChangeNotifier {
   String _short(Object e) {
     final s = e.toString();
     return s.length > 120 ? '${s.substring(0, 120)}…' : s;
+  }
+
+  // ---------------------------------------------------------- simulator
+  /// Virtual Dash for testing without the ESP32 (emulator, bench, demos to
+  /// customers). It feeds the same DATA/STATUS lines the firmware sends, so the
+  /// whole app (gauges, channels, REC, logs) runs through the real parser.
+  bool simulated = false;
+  Timer? _simTimer;
+  final _sim = _DashSimulator();
+
+  static const simName = 'Dash de teste';
+
+  Future<void> connectSimulator() async {
+    await disconnect(silent: true);
+    simulated = true;
+    deviceName = simName;
+    deviceAddress = null;
+    boardName = simName;
+    lastError = null;
+    state = LinkState.connected;
+    _addLog(LogDir.info, 'Simulador ligado (sem ESP32).');
+    _sim.reset();
+    _onLine('HELLO,AP-SpeedDash,simulador');
+    _onLine('STATUS,uptime=0s,rx=0,fonte=SIM,video=NTSC,lim=${config.rpmLimit},'
+        'max=${config.rpmMax},talerta=${config.tempAlert},hud=${config.hud},cor=${config.accent}');
+    _startSimTimer();
+    notifyListeners();
+  }
+
+  void _startSimTimer() {
+    _simTimer?.cancel();
+    _simTimer = Timer.periodic(Duration(milliseconds: telemetryMs), (_) {
+      _onLine(_sim.next(telemetryMs / 1000.0));
+    });
+  }
+
+  void _stopSimulator() {
+    _simTimer?.cancel();
+    _simTimer = null;
+    simulated = false;
+  }
+
+  /// Answers the commands the firmware would answer, so buttons work in the simulator.
+  void _simReply(String command) {
+    final parts = command.trim().split(RegExp(r'\s+'));
+    final arg = parts.length > 1 ? parts[1] : '';
+    switch (parts.first) {
+      case '/status':
+        _onLine('STATUS,uptime=${_sim.t.round()}s,rx=0,fonte=SIM,video=${config.video},lim=${config.rpmLimit},'
+            'max=${config.rpmMax},talerta=${config.tempAlert},hud=${config.hud},cor=${config.accent}');
+      case '/rate':
+        final ms = int.tryParse(arg);
+        if (ms != null) _startSimTimer();
+        _onLine('OK rate $arg');
+      case '/lim':
+        config.rpmLimit = int.tryParse(arg) ?? config.rpmLimit;
+        _onLine('OK lim ${config.rpmLimit}');
+      case '/max':
+        config.rpmMax = int.tryParse(arg) ?? config.rpmMax;
+        _onLine('OK max ${config.rpmMax}');
+      case '/talerta':
+        config.tempAlert = int.tryParse(arg) ?? config.tempAlert;
+        _onLine('OK talerta ${config.tempAlert}');
+      case '/nome':
+        _onLine(arg.isEmpty ? 'NOME,$simName' : 'ERR nome simulador não pode ser renomeado');
+      case '/hudc':
+        if (config.hudSpec != null) _onLine('HUDC,${config.hudSpec}');
+      default:
+        _onLine('OK ${command.trim()} (simulador)');
+    }
   }
 
   // ------------------------------------------------------------- rename
@@ -426,6 +501,12 @@ class DashLink extends ChangeNotifier {
 
   // ------------------------------------------------------------- protocol
   Future<void> send(String command) async {
+    if (simulated && isConnected) {
+      _addLog(LogDir.tx, command);
+      _simReply(command);
+      notifyListeners();
+      return;
+    }
     final conn = _conn, ble = _ble;
     if ((conn == null && ble == null) || !isConnected) {
       _addLog(LogDir.info, 'Sem conexão: "$command" não enviado.');
@@ -597,5 +678,82 @@ class DashLink extends ChangeNotifier {
     _liveTimer?.cancel();
     disconnect(silent: true);
     super.dispose();
+  }
+}
+
+/// Synthetic engine for the simulator: idle, then drag-style pulls through the
+/// gears with shift cuts, cruising and engine braking, in a ~30 s loop. Values
+/// follow each other (boost follows TPS, oil pressure follows RPM, the engine
+/// warms up) so gauges and logs look like a real car, not random noise.
+class _DashSimulator {
+  double t = 0;
+  double _rpm = 900, _tps = 0, _temp = 62, _speed = 0, _egt = 380;
+  int _gear = 0;
+  final _rng = math.Random(7);
+
+  void reset() {
+    t = 0;
+    _rpm = 900;
+    _tps = 0;
+    _temp = 62;
+    _speed = 0;
+    _gear = 0;
+    _egt = 380;
+  }
+
+  double _noise(double amp) => (_rng.nextDouble() * 2 - 1) * amp;
+
+  String next(double dt) {
+    t += dt;
+    final phase = t % 30; // 0-5 idle, 5-18 pull, 18-24 cruise, 24-30 decel
+    double targetTps;
+    if (phase < 5) {
+      targetTps = 0;
+      _gear = 0;
+    } else if (phase < 18) {
+      targetTps = 100;
+      if (_gear == 0) _gear = 1;
+    } else if (phase < 24) {
+      targetTps = 22;
+    } else {
+      targetTps = 0;
+    }
+    _tps += (targetTps - _tps) * math.min(1, dt * 6);
+
+    final cut = phase >= 5 && phase < 18 && _rpm > 6900 && _gear < 5;
+    if (cut) {
+      _gear++;
+      _rpm -= 2300;
+    }
+    if (phase >= 24 && _gear > 1 && _rpm < 2200) {
+      _gear--;
+      _rpm += 1200;
+    }
+
+    // RPM climbs slower in high gears; idles at ~900.
+    final climb = _gear == 0 ? 0.0 : (_tps / 100) * 3200 / _gear - (100 - _tps) / 100 * 900;
+    _rpm = _gear == 0 ? 900 + (_tps * 60) : (_rpm + climb * dt).clamp(900, 7200);
+    final rpm = (_rpm + _noise(25)).round();
+
+    _speed = _gear == 0 ? math.max(0, _speed - dt * 15) : _rpm / 1000 * 5.2 * _gear;
+    _temp = math.min(92 + _tps / 25, _temp + dt * 0.35);
+    _egt += ((380 + _tps * 5.2) - _egt) * math.min(1, dt * 1.5);
+
+    final load = _tps / 100;
+    final map = -0.6 + load * 2.1 * math.min(1, _rpm / 4500);
+    final lambda = load > 0.7 ? 0.82 + _noise(0.01) : 1.0 + _noise(0.02);
+    final ign = 12 + _rpm / 400 - load * 10;
+    final inj = 2.2 + load * 9 * math.min(1, _rpm / 3000);
+    final duty = (inj * _rpm / 1200).clamp(0, 95);
+
+    String f(double v, [int d = 1]) => v.toStringAsFixed(d);
+    // Order must match canDataKeys.
+    final can = [
+      f(map, 2), f(1.2 + _rpm / 1800 + _noise(0.05)), f(3.0 + _noise(0.04)), f(13.9 + _noise(0.1)),
+      f(lambda, 2), '$_gear', f(_speed, 0), f(ign), f(32 + _noise(0.3)), f(_temp - 4),
+      f(inj, 2), f(duty.toDouble()), f(_egt, 0), f(0.4 + _noise(0.02), 2), '0', f(load * 180, 0),
+      f(_temp - 15), phase >= 4 && phase < 5 ? '1' : '0', cut ? '1' : '0', _temp > 95 ? '1' : '0',
+    ];
+    return 'DATA,${t.round()},$rpm,${f(_tps)},${f(_temp)},SIM,${can.join(',')}';
   }
 }

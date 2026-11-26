@@ -10,6 +10,7 @@ import '../widgets/gauges.dart';
 import '../widgets/rec_bar.dart';
 import '../widgets/skeleton.dart';
 import 'customize_screen.dart';
+import 'fullscreen_panel.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -77,9 +78,16 @@ class DashboardScreen extends StatelessWidget {
           ]),
           if (layout.showGauge) RpmGauge(rpm: e.rpm, rpmMax: cfg.rpmMax, rpmLimit: cfg.rpmLimit),
           // Demo toggle: FT is the default; demo only when the user asks for it.
+          // The simulator already is test data, so it offers "leave" instead.
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: cfg.demo
+            child: link.simulated
+                ? OutlinedButton.icon(
+                    onPressed: link.disconnect,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Sair do simulador'),
+                  )
+                : cfg.demo
                 ? FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: SD.yellow, foregroundColor: Colors.black),
                     onPressed: () => link.setDemo(false),
@@ -94,6 +102,8 @@ class DashboardScreen extends StatelessWidget {
           ),
         ]),
       ),
+      const SizedBox(height: 14),
+      const _PanelPicker(),
       const SizedBox(height: 14),
       // Customizable values (order, size and visibility chosen in "Personalizar")
       ChannelGrid(engine: e, config: cfg, items: layout.items, hideEmpty: layout.hideEmpty),
@@ -144,6 +154,14 @@ class DashboardScreen extends StatelessWidget {
           ),
         ),
       ),
+      if (!connecting) ...[
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: link.connectSimulator,
+          icon: const Icon(Icons.science_outlined),
+          label: const Text('Testar sem ESP32 (simulador)'),
+        ),
+      ],
       if (link.state == LinkState.error && link.lastError != null) ...[
         const SizedBox(height: 10),
         Text(link.lastError!, textAlign: TextAlign.center, style: const TextStyle(color: SD.red)),
@@ -173,6 +191,72 @@ class DashboardScreen extends StatelessWidget {
         ),
       ),
     ];
+  }
+}
+
+/// Ready-made full-screen landscape panels: tap one to open it with the phone lying down.
+class _PanelPicker extends StatelessWidget {
+  const _PanelPicker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(color: SD.surface, borderRadius: BorderRadius.circular(SD.radius)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(
+            child: Text('PAINÉIS TELA CHEIA',
+                style: TextStyle(color: SD.textDim, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 1)),
+          ),
+          TextButton.icon(
+            onPressed: () async {
+              final id = await lastPanelId() ?? panelModels.first.id;
+              if (context.mounted) await openFullscreenPanel(context, id);
+            },
+            icon: const Icon(Icons.fullscreen),
+            label: const Text('Abrir'),
+          ),
+        ]),
+        const Text('Deite o celular. Deslize para trocar de painel, toque para ver os controles.',
+            style: TextStyle(color: SD.textFaint, fontSize: 12)),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 112,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: panelModels.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final m = panelModels[i];
+              return Material(
+                color: SD.surfaceHigh,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => openFullscreenPanel(context, m.id),
+                  child: SizedBox(
+                    width: 150,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Icon(m.icon, color: SD.accent),
+                        const SizedBox(height: 4),
+                        Text(m.name, style: const TextStyle(color: SD.text, fontWeight: FontWeight.w700)),
+                        Text(m.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: SD.textFaint, fontSize: 11)),
+                      ]),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ]),
+    );
   }
 }
 
@@ -214,6 +298,7 @@ class _SourceBadge extends StatelessWidget {
     final (label, color) = switch (source) {
       'FT' => ('FUELTECH CAN', SD.green),
       'DEMO' => ('DEMO', SD.yellow),
+      'SIM' => ('SIMULADOR', SD.accent),
       _ => ('SEM SINAL FT', SD.red),
     };
     return Container(
