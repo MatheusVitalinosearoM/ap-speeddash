@@ -8,6 +8,8 @@ import '../models/channels.dart';
 import '../services/dash_link.dart';
 import '../theme.dart';
 
+part 'gauge_panels.dart';
+
 /// Ready-made full-screen panels for the phone lying sideways in the car.
 class PanelModel {
   final String id;
@@ -31,6 +33,10 @@ final List<PanelModel> panelModels = [
       (e, c) => _DiagPanel(e: e, c: c)),
   PanelModel('noturno', 'Noturno', 'Tudo em vermelho escuro para dirigir à noite', Icons.dark_mode_outlined,
       (e, c) => _NightPanel(e: e, c: c)),
+  PanelModel('classico', 'Clássico', 'Relógios analógicos de ponteiro com luz de SHIFT', Icons.av_timer,
+      (e, c) => _ClassicPanel(e: e, c: c)),
+  PanelModel('tecno', 'Tecnológico', 'Dois relógios digitais com painel central de dados', Icons.blur_circular,
+      (e, c) => _TechPanel(e: e, c: c)),
 ];
 
 const _prefKey = 'fullscreenPanel';
