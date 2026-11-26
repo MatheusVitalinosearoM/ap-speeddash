@@ -1,3 +1,4 @@
+import 'analog_settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -114,6 +115,11 @@ class SettingsScreen extends StatelessWidget {
                 title: 'Cor do app',
                 trailing: CircleAvatar(radius: 12, backgroundColor: SD.accent),
                 onTap: () => _pickAppColor(context),
+              ),
+              _Tile(
+                icon: Icons.electrical_services,
+                title: 'Entradas analógicas (GPIO33/34/35)',
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalogSettingsScreen())),
               ),
               _Tile(
                 icon: Icons.terminal,

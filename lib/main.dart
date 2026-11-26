@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'nav.dart';
 import 'screens/auth/login_screen.dart';
+import 'services/analog_inputs.dart';
+import 'services/panel_slots.dart';
 import 'screens/auth/splash_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/logs_screen.dart';
@@ -36,6 +38,8 @@ Future<void> boot() async {
   await DataLogger.instance.init();
   await DashLayout.instance.init();
   await HudLibrary.instance.init();
+  await AnalogInputs.instance.init();
+  await PanelSlots.instance.init();
   await DashLink.instance.init(); // last: may auto-connect to the saved Dash
   await minSplash;
 }

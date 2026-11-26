@@ -299,7 +299,8 @@ double _num(String id, EngineData e) => channelById[id]!.read(e) ?? 0;
 class _ClassicPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _ClassicPanel({required this.e, required this.c});
+  final List<String> s;
+  const _ClassicPanel({required this.e, required this.c, required this.s});
 
   Widget _mini(String label, String value, Color color) => Expanded(
     child: Container(
@@ -312,7 +313,10 @@ class _ClassicPanel extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Column(
         children: [
-          Text(label, style: const TextStyle(color: SD.textDim, fontSize: 10, letterSpacing: 1.5)),
+          FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(label, style: const TextStyle(color: SD.textDim, fontSize: 10, letterSpacing: 1.5)),
+      ),
           Expanded(child: _Fit(value, color: color)),
         ],
       ),
@@ -343,8 +347,8 @@ class _ClassicPanel extends StatelessWidget {
           child: Column(
             children: [
               _mini('MARCHA', _gear(e), SD.accent),
-              _mini('TEMP', _val('temp', e), _alert('temp', e, c) ?? SD.text),
-              _mini('TPS', '${e.tps.round()}', SD.text),
+              for (final id in s.take(2))
+                _mini(channelById[id]!.label, _val(id, e), _alert(id, e, c) ?? SD.text),
             ],
           ),
         ),
@@ -372,7 +376,8 @@ class _ClassicPanel extends StatelessWidget {
 class _TechPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _TechPanel({required this.e, required this.c});
+  final List<String> s;
+  const _TechPanel({required this.e, required this.c, required this.s});
 
   @override
   Widget build(BuildContext context) {
@@ -402,7 +407,7 @@ class _TechPanel extends StatelessWidget {
               child: SizedBox(
                 width: 330,
                 height: 300,
-                child: _TechCard(e: e, c: c),
+                child: _TechCard(e: e, c: c, s: s),
               ),
             ),
           ),
@@ -432,7 +437,8 @@ class _TechPanel extends StatelessWidget {
 class _TechCard extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _TechCard({required this.e, required this.c});
+  final List<String> s;
+  const _TechCard({required this.e, required this.c, required this.s});
 
   static const _dim = Color(0xFF7D8894);
 
@@ -483,7 +489,10 @@ class _TechCard extends StatelessWidget {
     return Expanded(
       child: Column(
         children: [
-          Text(label, style: const TextStyle(color: _dim, fontSize: 8, letterSpacing: 1)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, style: const TextStyle(color: _dim, fontSize: 8, letterSpacing: 1)),
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
@@ -550,11 +559,7 @@ class _TechCard extends StatelessWidget {
           const Divider(color: Color(0xFF26313D), height: 22),
           Row(
             children: [
-              _cell('BATT', 'batt'),
-              _cell('FUEL', 'fuel'),
-              _cell('LAMBDA', 'lambda'),
-              _cell('OIL', 'oil'),
-              _cell('MAP', 'map'),
+              for (final id in s.take(5)) _cell(channelById[id]!.label, id),
             ],
           ),
           const Spacer(),

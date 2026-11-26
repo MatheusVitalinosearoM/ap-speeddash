@@ -238,6 +238,10 @@ void sendToPhone(const String &line) {
   Serial.println("[TX] " + line);
 }
 
+// Analog inputs, see readAnalogInputs().
+const uint8_t ANALOG_PINS[3] = {33, 34, 35};
+float analogVolts[3] = {0, 0, 0};
+
 void sendTelemetry() {
   // Format: DATA,<uptime_s>,<rpm>,<tps_%>,<engine_temp_C>,<source>,
   //              <map_bar>,<oil_bar>,<fuel_bar>,<batt_V>,<lambda>,<gear>,<speed_kmh>,<ign_deg>,<air_C>,<oil_C>,
@@ -268,8 +272,27 @@ void sendTelemetry() {
   p = appendCanField(buf, p, cap, 0x008A, 1);   // transmission temp C
   p = appendCanField(buf, p, cap, 0x0048, 0);   // 2-step (0/1)
   p = appendCanField(buf, p, cap, 0x004B, 0);   // ECU cut %
-  appendCanField(buf, p, cap, 0x004D, 0);       // electric fan (0/1)
+  p = appendCanField(buf, p, cap, 0x004D, 0);   // electric fan (0/1)
+  // Analog inputs GPIO33/34/35 in volts (0-3.3 V at the pin). The app applies
+  // the user's scale (volts or bar) to these raw values.
+  for (int i = 0; i < 3 && p < cap; i++) {
+    p += snprintf(buf + p, cap - p, ",%.3f", analogVolts[i]);
+  }
   phonePrintln(buf);
+}
+
+// ---------- Analog inputs (GPIO33, GPIO34, GPIO35) ----------
+// All three are ADC1 pins, so they keep working with Bluetooth on.
+// Read every 20 ms and smoothed (EMA) so the value does not jitter.
+
+void readAnalogInputs() {
+  static uint32_t last = 0;
+  if (millis() - last < 20) return;
+  last = millis();
+  for (int i = 0; i < 3; i++) {
+    float v = analogReadMilliVolts(ANALOG_PINS[i]) / 1000.0f;
+    analogVolts[i] += (v - analogVolts[i]) * 0.2f;
+  }
 }
 
 // ---------- Calculator (/calc <expression>) ----------
@@ -677,6 +700,7 @@ void loop() {
     sendToPhone("HELLO," + btName + " painel pronto. Envie /help");
   }
   if (disconnEvent) { disconnEvent = false; Serial.println("[BT] phone disconnected"); }
+  readAnalogInputs();
 
   // Phone -> ESP32 (non-blocking line assembly)
   while (SerialBT.available()) {

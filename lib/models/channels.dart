@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import '../services/analog_inputs.dart';
 import '../services/dash_link.dart';
 import '../theme.dart';
 
@@ -93,6 +96,39 @@ final List<Channel> allChannels = [
     alert: (v, e, c) => v > 0 ? SD.red : null,
   ),
   Channel(id: 'fan', label: 'VENTOINHA', unit: '', decimals: 0, min: 0, max: 1, read: (e) => e['fan'], format: _onOff),
+  for (var i = 0; i < AnalogInputs.keys.length; i++) AnalogChannel(i),
 ];
+
+/// ESP32 analog input (GPIO33/34/35). Name, unit and scale come from the user's
+/// settings (Configurações > Entradas analógicas), so they are read live.
+class AnalogChannel extends Channel {
+  final int index;
+  AnalogChannel(this.index)
+      : super(
+          id: AnalogInputs.keys[index],
+          label: '',
+          unit: '',
+          decimals: 2,
+          min: 0,
+          max: 1,
+          read: (e) {
+            final v = e[AnalogInputs.keys[index]];
+            return v == null ? null : AnalogInputs.instance.inputs[index].scale(v);
+          },
+        );
+
+  AnalogConfig get _cfg => AnalogInputs.instance.inputs[index];
+
+  @override
+  String get label => _cfg.name.toUpperCase();
+  @override
+  String get unit => _cfg.unit;
+  @override
+  int get decimals => _cfg.decimals;
+  @override
+  double get min => math.min(_cfg.outMin, _cfg.outMax);
+  @override
+  double get max => math.max(_cfg.outMin, _cfg.outMax);
+}
 
 final Map<String, Channel> channelById = {for (final c in allChannels) c.id: c};

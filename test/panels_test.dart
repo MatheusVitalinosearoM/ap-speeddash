@@ -19,7 +19,7 @@ void main() {
         await tester.pumpWidget(MaterialApp(
           home: Scaffold(
             backgroundColor: Colors.black,
-            body: Padding(padding: const EdgeInsets.all(14), child: m.build(engine, DashConfig())),
+            body: Padding(padding: const EdgeInsets.all(14), child: m.render(engine, DashConfig())),
           ),
         ));
         expect(tester.takeException(), isNull);

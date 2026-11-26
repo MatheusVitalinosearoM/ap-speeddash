@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/channels.dart';
 import '../services/dash_link.dart';
+import '../services/panel_slots.dart';
 import '../theme.dart';
 
 part 'gauge_panels.dart';
@@ -16,27 +17,35 @@ class PanelModel {
   final String name;
   final String description;
   final IconData icon;
-  final Widget Function(EngineData e, DashConfig c) build;
-  const PanelModel(this.id, this.name, this.description, this.icon, this.build);
+  /// Default channel of each customizable field, in order.
+  final List<String> slots;
+  final Widget Function(EngineData e, DashConfig c, List<String> s) build;
+  const PanelModel(this.id, this.name, this.description, this.icon, this.slots, this.build);
+
+  /// Fields as the user customized them (defaults where not set).
+  List<String> get current => PanelSlots.instance.resolve(id, slots, channelById.containsKey);
+
+  Widget render(EngineData e, DashConfig c) => build(e, c, current);
 }
 
 final List<PanelModel> panelModels = [
   PanelModel('corrida', 'Corrida', 'LEDs de shift, RPM grande, marcha e 4 valores', Icons.sports_score,
-      (e, c) => _RacePanel(e: e, c: c)),
+      ['tps', 'temp', 'map', 'lambda'], (e, c, s) => _RacePanel(e: e, c: c, s: s)),
   PanelModel('taco', 'Tacômetro', 'Conta-giros em arco com 6 valores ao lado', Icons.speed,
-      (e, c) => _TachPanel(e: e, c: c)),
+      ['speed', 'tps', 'temp', 'map', 'oil', 'batt'], (e, c, s) => _TachPanel(e: e, c: c, s: s)),
   PanelModel('arrancada', 'Arrancada', 'Marcha gigante, TPS, MAP, 2-step e corte', Icons.flag,
-      (e, c) => _DragPanel(e: e, c: c)),
+      ['rpm', 'map'], (e, c, s) => _DragPanel(e: e, c: c, s: s)),
   PanelModel('pista', 'Pista', 'Velocidade no centro, barra de RPM e 6 valores', Icons.route,
-      (e, c) => _TrackPanel(e: e, c: c)),
+      ['tps', 'lambda', 'oil', 'temp', 'oilT', 'fuel'], (e, c, s) => _TrackPanel(e: e, c: c, s: s)),
   PanelModel('diag', 'Diagnóstico', '12 valores com barra, para conferir o motor', Icons.monitor_heart_outlined,
-      (e, c) => _DiagPanel(e: e, c: c)),
+      ['rpm', 'tps', 'temp', 'map', 'oil', 'fuel', 'batt', 'lambda', 'airT', 'oilT', 'injA', 'egt'],
+      (e, c, s) => _DiagPanel(e: e, c: c, s: s)),
   PanelModel('noturno', 'Noturno', 'Tudo em vermelho escuro para dirigir à noite', Icons.dark_mode_outlined,
-      (e, c) => _NightPanel(e: e, c: c)),
+      ['tps', 'temp', 'lambda'], (e, c, s) => _NightPanel(e: e, c: c, s: s)),
   PanelModel('classico', 'Clássico', 'Relógios analógicos de ponteiro com luz de SHIFT', Icons.av_timer,
-      (e, c) => _ClassicPanel(e: e, c: c)),
+      ['temp', 'tps'], (e, c, s) => _ClassicPanel(e: e, c: c, s: s)),
   PanelModel('tecno', 'Tecnológico', 'Dois relógios digitais com painel central de dados', Icons.blur_circular,
-      (e, c) => _TechPanel(e: e, c: c)),
+      ['batt', 'fuel', 'lambda', 'oil', 'map'], (e, c, s) => _TechPanel(e: e, c: c, s: s)),
 ];
 
 const _prefKey = 'fullscreenPanel';
@@ -117,7 +126,7 @@ class _FullscreenPanelScreenState extends State<FullscreenPanelScreen> {
                 on: link.engine.rpm >= link.config.rpmLimit && panelModels[i].id != 'noturno',
                 child: Padding(
                   padding: const EdgeInsets.all(14),
-                  child: panelModels[i].build(link.engine, link.config),
+                  child: panelModels[i].render(link.engine, link.config),
                 ),
               ),
             ),
@@ -329,7 +338,8 @@ Widget _row(List<Widget> tiles) => Row(children: [for (final t in tiles) Expande
 class _RacePanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _RacePanel({required this.e, required this.c});
+  final List<String> s;
+  const _RacePanel({required this.e, required this.c, required this.s});
 
   @override
   Widget build(BuildContext context) {
@@ -359,8 +369,8 @@ class _RacePanel extends StatelessWidget {
         ]),
       ),
       const SizedBox(height: 6),
-      Expanded(flex: 3, child: _row([_Tile('tps', e, c, bar: true), _Tile('temp', e, c, bar: true),
-        _Tile('map', e, c, bar: true), _Tile('lambda', e, c, bar: true)])),
+      Expanded(flex: 3, child: _row([_Tile(s[0], e, c, bar: true), _Tile(s[1], e, c, bar: true),
+        _Tile(s[2], e, c, bar: true), _Tile(s[3], e, c, bar: true)])),
     ]);
   }
 }
@@ -368,7 +378,8 @@ class _RacePanel extends StatelessWidget {
 class _TachPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _TachPanel({required this.e, required this.c});
+  final List<String> s;
+  const _TachPanel({required this.e, required this.c, required this.s});
 
   @override
   Widget build(BuildContext context) {
@@ -394,8 +405,8 @@ class _TachPanel extends StatelessWidget {
       Expanded(
         flex: 4,
         child: Row(children: [
-          Expanded(child: _col([_Tile('speed', e, c), _Tile('tps', e, c), _Tile('temp', e, c)])),
-          Expanded(child: _col([_Tile('map', e, c), _Tile('oil', e, c), _Tile('batt', e, c)])),
+          Expanded(child: _col([_Tile(s[0], e, c), _Tile(s[1], e, c), _Tile(s[2], e, c)])),
+          Expanded(child: _col([_Tile(s[3], e, c), _Tile(s[4], e, c), _Tile(s[5], e, c)])),
         ]),
       ),
     ]);
@@ -405,7 +416,8 @@ class _TachPanel extends StatelessWidget {
 class _DragPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _DragPanel({required this.e, required this.c});
+  final List<String> s;
+  const _DragPanel({required this.e, required this.c, required this.s});
 
   Widget _flag(String label, bool on, Color color) => Expanded(
         child: Container(
@@ -459,8 +471,8 @@ class _DragPanel extends StatelessWidget {
           Expanded(
             flex: 3,
             child: Column(children: [
-              Expanded(flex: 2, child: _Tile('rpm', e, c)),
-              Expanded(flex: 2, child: _Tile('map', e, c, bar: true)),
+              Expanded(flex: 2, child: _Tile(s[0], e, c)),
+              Expanded(flex: 2, child: _Tile(s[1], e, c, bar: true)),
               Expanded(child: Row(children: [_flag('2-STEP', twoStep, SD.yellow), _flag('CORTE', cut, SD.red)])),
             ]),
           ),
@@ -473,7 +485,8 @@ class _DragPanel extends StatelessWidget {
 class _TrackPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _TrackPanel({required this.e, required this.c});
+  final List<String> s;
+  const _TrackPanel({required this.e, required this.c, required this.s});
 
   @override
   Widget build(BuildContext context) {
@@ -508,7 +521,7 @@ class _TrackPanel extends StatelessWidget {
       const SizedBox(height: 8),
       Expanded(
         child: Row(children: [
-          Expanded(flex: 2, child: _col([_Tile('tps', e, c), _Tile('lambda', e, c), _Tile('oil', e, c)])),
+          Expanded(flex: 2, child: _col([_Tile(s[0], e, c), _Tile(s[1], e, c), _Tile(s[2], e, c)])),
           Expanded(
             flex: 4,
             child: Column(children: [
@@ -528,7 +541,7 @@ class _TrackPanel extends StatelessWidget {
               ),
             ]),
           ),
-          Expanded(flex: 2, child: _col([_Tile('temp', e, c), _Tile('oilT', e, c), _Tile('fuel', e, c)])),
+          Expanded(flex: 2, child: _col([_Tile(s[3], e, c), _Tile(s[4], e, c), _Tile(s[5], e, c)])),
         ]),
       ),
     ]);
@@ -538,24 +551,21 @@ class _TrackPanel extends StatelessWidget {
 class _DiagPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _DiagPanel({required this.e, required this.c});
-
-  static const _ids = [
-    ['rpm', 'tps', 'temp', 'map'],
-    ['oil', 'fuel', 'batt', 'lambda'],
-    ['airT', 'oilT', 'injA', 'egt'],
-  ];
+  final List<String> s;
+  const _DiagPanel({required this.e, required this.c, required this.s});
 
   @override
   Widget build(BuildContext context) => Column(children: [
-        for (final r in _ids) Expanded(child: _row([for (final id in r) _Tile(id, e, c, bar: true)])),
+        for (var r = 0; r < 3; r++)
+          Expanded(child: _row([for (var k = 0; k < 4; k++) _Tile(s[r * 4 + k], e, c, bar: true)])),
       ]);
 }
 
 class _NightPanel extends StatelessWidget {
   final EngineData e;
   final DashConfig c;
-  const _NightPanel({required this.e, required this.c});
+  final List<String> s;
+  const _NightPanel({required this.e, required this.c, required this.s});
 
   static const _red = Color(0xFFB0121C);
 
@@ -573,7 +583,7 @@ class _NightPanel extends StatelessWidget {
       ),
       SizedBox(
         height: 90,
-        child: _row([_Tile('tps', e, c, tint: _red), _Tile('temp', e, c, tint: _red), _Tile('lambda', e, c, tint: _red)]),
+        child: _row([_Tile(s[0], e, c, tint: _red), _Tile(s[1], e, c, tint: _red), _Tile(s[2], e, c, tint: _red)]),
       ),
     ]);
   }
@@ -620,4 +630,43 @@ class _ArcTach extends CustomPainter {
 
   @override
   bool shouldRepaint(_ArcTach o) => o.rpm != rpm || o.max != max || o.limit != limit;
+}
+
+/// Sample values so previews look alive even with nothing connected.
+const _sampleEngine = EngineData(rpm: 5400, tps: 62, temp: 88, can: {
+  'map': 1.42, 'oil': 4.8, 'fuel': 3.0, 'batt': 13.9, 'lambda': 0.86, 'gear': 4, 'speed': 142,
+  'ign': 24, 'airT': 34, 'oilT': 96, 'injA': 8.4, 'dutyA': 61, 'egt': 780,
+  'an1': 1.8, 'an2': 2.2, 'an3': 0.9,
+});
+
+/// Miniature of a full-screen panel: the real widget drawn at phone-landscape
+/// size and scaled down, so the preview always matches what opens.
+class PanelPreview extends StatelessWidget {
+  final PanelModel model;
+  final bool live; // live data when connected, sample values otherwise
+  const PanelPreview({super.key, required this.model, this.live = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final link = DashLink.instance;
+    final e = live && link.isLive ? link.engine : _sampleEngine;
+    return AspectRatio(
+      aspectRatio: 914 / 411,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: IgnorePointer(
+          child: FittedBox(
+            child: SizedBox(
+              width: 914,
+              height: 411,
+              child: ColoredBox(
+                color: Colors.black,
+                child: Padding(padding: const EdgeInsets.all(14), child: model.render(e, link.config)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

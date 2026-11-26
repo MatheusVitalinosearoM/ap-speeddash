@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'analog_inputs.dart';
 import 'ble_uart.dart';
 import 'hud_library.dart';
 
@@ -582,6 +583,12 @@ class DashLink extends ChangeNotifier {
       final v = double.tryParse(f[6 + i]);
       if (v != null) can[canDataKeys[i]] = v;
     }
+    // Analog inputs GPIO33/34/35 (volts at the pin) come right after the CAN fields.
+    final analogStart = 6 + canDataKeys.length;
+    for (var i = 0; i < AnalogInputs.keys.length && analogStart + i < f.length; i++) {
+      final v = double.tryParse(f[analogStart + i]);
+      if (v != null) can[AnalogInputs.keys[i]] = v;
+    }
     engine = EngineData(
       rpm: int.tryParse(f[2]) ?? engine.rpm,
       tps: double.tryParse(f[3]) ?? engine.tps,
@@ -754,6 +761,12 @@ class _DashSimulator {
       f(inj, 2), f(duty.toDouble()), f(_egt, 0), f(0.4 + _noise(0.02), 2), '0', f(load * 180, 0),
       f(_temp - 15), phase >= 4 && phase < 5 ? '1' : '0', cut ? '1' : '0', _temp > 95 ? '1' : '0',
     ];
-    return 'DATA,${t.round()},$rpm,${f(_tps)},${f(_temp)},SIM,${can.join(',')}';
+    // Analog inputs: GPIO33 follows TPS, GPIO34 a slow wave, GPIO35 follows RPM.
+    final analog = [
+      f(0.4 + _tps / 100 * 2.6, 3),
+      f(1.65 + math.sin(t / 3) * 1.2, 3),
+      f((_rpm / 7200 * 3.0).clamp(0, 3.3), 3),
+    ];
+    return 'DATA,${t.round()},$rpm,${f(_tps)},${f(_temp)},SIM,${can.join(',')},${analog.join(',')}';
   }
 }

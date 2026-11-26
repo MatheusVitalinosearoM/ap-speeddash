@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
+import 'package:speeddash/services/analog_inputs.dart';
 import 'package:speeddash/models/user_profile.dart';
 import 'package:speeddash/screens/auth/login_screen.dart';
 import 'package:speeddash/services/auth_service.dart';
@@ -120,7 +121,7 @@ void main() {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3; // 360 x 800 logical, a common phone
     addTearDown(tester.view.reset);
-    final e = EngineData(rpm: 7123, tps: 87.6, temp: 104.3, can: {for (final k in canDataKeys) k: 1234.567});
+    final e = EngineData(rpm: 7123, tps: 87.6, temp: 104.3, can: {for (final k in [...canDataKeys, ...AnalogInputs.keys]) k: 1234.567});
     for (final size in TileSize.values) {
       final items = [for (final c in allChannels) DashItem(c.id, size: size)];
       await tester.pumpWidget(MaterialApp(
