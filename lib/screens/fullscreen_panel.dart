@@ -17,10 +17,12 @@ class PanelModel {
   final String name;
   final String description;
   final IconData icon;
-  /// Default channel of each customizable field, in order.
+  /// Default channel of each customizable display, in order.
   final List<String> slots;
+  /// Human name of each slot for the customize screen (same length as [slots]).
+  final List<String> slotLabels;
   final Widget Function(EngineData e, DashConfig c, List<String> s) build;
-  const PanelModel(this.id, this.name, this.description, this.icon, this.slots, this.build);
+  const PanelModel(this.id, this.name, this.description, this.icon, this.slots, this.slotLabels, this.build);
 
   /// Fields as the user customized them (defaults where not set).
   List<String> get current => PanelSlots.instance.resolve(id, slots, channelById.containsKey);
@@ -29,25 +31,40 @@ class PanelModel {
 }
 
 final List<PanelModel> panelModels = [
-  PanelModel('corrida', 'Corrida', 'LEDs de shift, RPM grande, marcha e 4 valores', Icons.sports_score,
-      ['tps', 'temp', 'map', 'lambda'], (e, c, s) => _RacePanel(e: e, c: c, s: s)),
-  PanelModel('taco', 'Tacômetro', 'Conta-giros em arco com 6 valores ao lado', Icons.speed,
-      ['speed', 'tps', 'temp', 'map', 'oil', 'batt'], (e, c, s) => _TachPanel(e: e, c: c, s: s)),
-  PanelModel('arrancada', 'Arrancada', 'Marcha gigante, TPS, MAP, 2-step e corte', Icons.flag,
-      ['rpm', 'map'], (e, c, s) => _DragPanel(e: e, c: c, s: s)),
-  PanelModel('pista', 'Pista', 'Velocidade no centro, barra de RPM e 6 valores', Icons.route,
-      ['tps', 'lambda', 'oil', 'temp', 'oilT', 'fuel'], (e, c, s) => _TrackPanel(e: e, c: c, s: s)),
+  PanelModel('corrida', 'Corrida', 'LEDs de shift, mostrador grande, marcha e 4 valores', Icons.sports_score,
+      ['rpm', 'gear', 'tps', 'temp', 'map', 'lambda'],
+      ['Mostrador grande', 'Marcha (caixa)', 'Valor 1', 'Valor 2', 'Valor 3', 'Valor 4'],
+      (e, c, s) => _RacePanel(e: e, c: c, s: s)),
+  PanelModel('taco', 'Tacômetro', 'Conta-giros em arco, centro e 6 valores ao lado', Icons.speed,
+      ['rpm', 'gear', 'speed', 'tps', 'temp', 'map', 'oil', 'batt'],
+      ['Relógio (arco)', 'Centro (embaixo)', 'Valor 1', 'Valor 2', 'Valor 3', 'Valor 4', 'Valor 5', 'Valor 6'],
+      (e, c, s) => _TachPanel(e: e, c: c, s: s)),
+  PanelModel('arrancada', 'Arrancada', 'Centro gigante, barra, 2 valores, 2-step e corte', Icons.flag,
+      ['gear', 'tps', 'rpm', 'map'],
+      ['Centro gigante', 'Barra vertical', 'Valor 1', 'Valor 2 (barra)'],
+      (e, c, s) => _DragPanel(e: e, c: c, s: s)),
+  PanelModel('pista', 'Pista', 'Centro grande, barra no topo e 6 valores', Icons.route,
+      ['speed', 'rpm', 'gear', 'tps', 'lambda', 'oil', 'temp', 'oilT', 'fuel'],
+      ['Centro grande', 'Barra do topo', 'Rótulo central', 'Valor 1', 'Valor 2', 'Valor 3', 'Valor 4', 'Valor 5', 'Valor 6'],
+      (e, c, s) => _TrackPanel(e: e, c: c, s: s)),
   PanelModel('diag', 'Diagnóstico', '12 valores com barra, para conferir o motor', Icons.monitor_heart_outlined,
       ['rpm', 'tps', 'temp', 'map', 'oil', 'fuel', 'batt', 'lambda', 'airT', 'oilT', 'injA', 'egt'],
+      [for (var i = 1; i <= 12; i++) 'Valor $i'],
       (e, c, s) => _DiagPanel(e: e, c: c, s: s)),
   PanelModel('noturno', 'Noturno', 'Tudo em vermelho escuro para dirigir à noite', Icons.dark_mode_outlined,
-      ['tps', 'temp', 'lambda'], (e, c, s) => _NightPanel(e: e, c: c, s: s)),
-  PanelModel('classico', 'Clássico', 'Relógios analógicos de ponteiro com luz de SHIFT', Icons.av_timer,
-      ['temp', 'tps'], (e, c, s) => _ClassicPanel(e: e, c: c, s: s)),
+      ['rpm', 'gear', 'tps', 'temp', 'lambda'],
+      ['Mostrador grande', 'Marcha', 'Valor 1', 'Valor 2', 'Valor 3'],
+      (e, c, s) => _NightPanel(e: e, c: c, s: s)),
+  PanelModel('classico', 'Clássico', 'Dois relógios de ponteiro com luz de SHIFT', Icons.av_timer,
+      ['rpm', 'speed', 'gear', 'temp', 'tps'],
+      ['Relógio esquerdo', 'Relógio direito', 'Mini 1', 'Mini 2', 'Mini 3'],
+      (e, c, s) => _ClassicPanel(e: e, c: c, s: s)),
   PanelModel('tecno', 'Tecnológico', 'Dois relógios digitais com painel central de dados', Icons.blur_circular,
-      ['batt', 'fuel', 'lambda', 'oil', 'map'], (e, c, s) => _TechPanel(e: e, c: c, s: s)),
-  PanelModel('triplo', 'Três relógios', 'Três manômetros redondos (óleo, comb., turbo), customizáveis',
-      Icons.speed_outlined, ['oil', 'fuel', 'map'], (e, c, s) => _TriplePanel(e: e, c: c, s: s)),
+      ['speed', 'rpm', 'gear', 'batt', 'fuel', 'lambda', 'oil', 'map'],
+      ['Relógio esquerdo', 'Relógio direito', 'Caixa central', 'Valor 1', 'Valor 2', 'Valor 3', 'Valor 4', 'Valor 5'],
+      (e, c, s) => _TechPanel(e: e, c: c, s: s)),
+  PanelModel('triplo', 'Três relógios', 'Três manômetros redondos, todos customizáveis', Icons.speed_outlined,
+      ['oil', 'fuel', 'map'], ['Relógio 1', 'Relógio 2', 'Relógio 3'], (e, c, s) => _TriplePanel(e: e, c: c, s: s)),
 ];
 
 const _prefKey = 'fullscreenPanel';
@@ -200,7 +217,15 @@ double _frac(String id, EngineData e) {
   return ((v - ch.min) / (ch.max - ch.min)).clamp(0.0, 1.0);
 }
 
-String _gear(EngineData e) => _val('gear', e) == '--' ? 'N' : _val('gear', e);
+/// Short value for a "gear box": gear shows N/1/2…, anything else its number.
+String _boxText(String id, EngineData e) {
+  if (id == 'gear') return _val('gear', e) == '--' ? 'N' : _val('gear', e);
+  final v = _val(id, e);
+  return v == '--' ? '–' : v.split('.').first;
+}
+
+String _label(String id) => channelById[id]!.label;
+
 
 /// Text that grows to fill its box.
 class _Fit extends StatelessWidget {
@@ -345,7 +370,8 @@ class _RacePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rpmColor = _alert('rpm', e, c) ?? SD.text;
+    final big = s[0];
+    final bigColor = _alert(big, e, c) ?? SD.text;
     return Column(children: [
       SizedBox(height: 28, child: _ShiftLights(rpm: e.rpm, limit: c.rpmLimit)),
       const SizedBox(height: 8),
@@ -355,8 +381,9 @@ class _RacePanel extends StatelessWidget {
           Expanded(
             flex: 3,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('RPM', style: TextStyle(color: SD.textDim, fontWeight: FontWeight.w700, letterSpacing: 2)),
-              Expanded(child: _Fit('${e.rpm}', color: rpmColor, alignment: Alignment.centerLeft)),
+              Text(_label(big),
+                  style: const TextStyle(color: SD.textDim, fontWeight: FontWeight.w700, letterSpacing: 2)),
+              Expanded(child: _Fit(_val(big, e), color: bigColor, alignment: Alignment.centerLeft)),
             ]),
           ),
           const SizedBox(width: 12),
@@ -365,14 +392,15 @@ class _RacePanel extends StatelessWidget {
               decoration: BoxDecoration(
                   border: Border.all(color: SD.accent, width: 3), borderRadius: BorderRadius.circular(16)),
               padding: const EdgeInsets.all(10),
-              child: _Fit(_gear(e), color: SD.accent),
+              child: _Fit(_boxText(s[1], e), color: SD.accent),
             ),
           ),
         ]),
       ),
       const SizedBox(height: 6),
-      Expanded(flex: 3, child: _row([_Tile(s[0], e, c, bar: true), _Tile(s[1], e, c, bar: true),
-        _Tile(s[2], e, c, bar: true), _Tile(s[3], e, c, bar: true)])),
+      Expanded(
+          flex: 3,
+          child: _row([for (final id in s.skip(2).take(4)) _Tile(id, e, c, bar: true)])),
     ]);
   }
 }
@@ -385,19 +413,21 @@ class _TachPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dial = _dialScale(s[0], e, c);
+    final fields = s.skip(2).take(6).toList();
     return Row(children: [
       Expanded(
         flex: 5,
         child: CustomPaint(
-          painter: _ArcTach(rpm: e.rpm.toDouble(), max: c.rpmMax.toDouble(), limit: c.rpmLimit.toDouble()),
+          painter: _ArcTach(rpm: dial.value, max: dial.max, limit: dial.limit),
           child: Center(
             child: FractionallySizedBox(
-              widthFactor: 0.5,
+              widthFactor: 0.52,
               heightFactor: 0.42,
               child: Column(children: [
-                Expanded(flex: 3, child: _Fit('${e.rpm}', color: _alert('rpm', e, c) ?? SD.text)),
-                const Text('RPM', style: TextStyle(color: SD.textDim, letterSpacing: 3)),
-                Expanded(flex: 2, child: _Fit(_gear(e), color: SD.accent)),
+                Expanded(flex: 3, child: _Fit(_val(s[0], e), color: _alert(s[0], e, c) ?? SD.text)),
+                Text(_label(s[0]), style: const TextStyle(color: SD.textDim, letterSpacing: 3)),
+                Expanded(flex: 2, child: _Fit(_boxText(s[1], e), color: SD.accent)),
               ]),
             ),
           ),
@@ -407,12 +437,22 @@ class _TachPanel extends StatelessWidget {
       Expanded(
         flex: 4,
         child: Row(children: [
-          Expanded(child: _col([_Tile(s[0], e, c), _Tile(s[1], e, c), _Tile(s[2], e, c)])),
-          Expanded(child: _col([_Tile(s[3], e, c), _Tile(s[4], e, c), _Tile(s[5], e, c)])),
+          Expanded(child: _col([for (final id in fields.take(3)) _Tile(id, e, c)])),
+          Expanded(child: _col([for (final id in fields.skip(3).take(3)) _Tile(id, e, c)])),
         ]),
       ),
     ]);
   }
+}
+
+/// Dial range for a channel: RPM uses the configured shift/scale; other
+/// channels get a nice 0..max range and no redline.
+({double value, double max, double limit}) _dialScale(String id, EngineData e, DashConfig c) {
+  final ch = channelById[id]!;
+  final v = (ch.read(e) ?? 0).toDouble();
+  if (id == 'rpm') return (value: v, max: c.rpmMax.toDouble(), limit: c.rpmLimit.toDouble());
+  final max = ch.max <= 0 ? 1.0 : ch.max.toDouble();
+  return (value: v.clamp(0, max).toDouble(), max: max, limit: double.infinity);
 }
 
 class _DragPanel extends StatelessWidget {
@@ -445,18 +485,21 @@ class _DragPanel extends StatelessWidget {
       const SizedBox(height: 8),
       Expanded(
         child: Row(children: [
-          // vertical TPS bar
+          // vertical bar for slot[1]
           SizedBox(
             width: 56,
             child: Column(children: [
-              const Text('TPS', style: TextStyle(color: SD.textDim, fontWeight: FontWeight.w700)),
+              FittedBox(
+                child: Text(_label(s[1]),
+                    style: const TextStyle(color: SD.textDim, fontWeight: FontWeight.w700)),
+              ),
               const SizedBox(height: 4),
               Expanded(
                 child: Container(
                   decoration: BoxDecoration(color: const Color(0xFF111114), borderRadius: BorderRadius.circular(12)),
                   alignment: Alignment.bottomCenter,
                   child: FractionallySizedBox(
-                    heightFactor: _frac('tps', e),
+                    heightFactor: _frac(s[1], e),
                     child: Container(
                         decoration:
                             BoxDecoration(color: SD.green, borderRadius: BorderRadius.circular(12))),
@@ -464,17 +507,17 @@ class _DragPanel extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Text('${e.tps.round()}%', style: const TextStyle(color: SD.text, fontWeight: FontWeight.w800)),
+              FittedBox(child: Text(_val(s[1], e), style: const TextStyle(color: SD.text, fontWeight: FontWeight.w800))),
             ]),
           ),
           const SizedBox(width: 12),
-          Expanded(flex: 4, child: _Fit(_gear(e), color: SD.accent, weight: FontWeight.w900)),
+          Expanded(flex: 4, child: _Fit(_boxText(s[0], e), color: SD.accent, weight: FontWeight.w900)),
           const SizedBox(width: 12),
           Expanded(
             flex: 3,
             child: Column(children: [
-              Expanded(flex: 2, child: _Tile(s[0], e, c)),
-              Expanded(flex: 2, child: _Tile(s[1], e, c, bar: true)),
+              Expanded(flex: 2, child: _Tile(s[2], e, c)),
+              Expanded(flex: 2, child: _Tile(s[3], e, c, bar: true)),
               Expanded(child: Row(children: [_flag('2-STEP', twoStep, SD.yellow), _flag('CORTE', cut, SD.red)])),
             ]),
           ),
@@ -492,14 +535,17 @@ class _TrackPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final f = (e.rpm / c.rpmMax).clamp(0.0, 1.0);
-    final over = e.rpm >= c.rpmLimit;
+    final bar = _dialScale(s[1], e, c);
+    final f = (bar.value / bar.max).clamp(0.0, 1.0);
+    final over = bar.value >= bar.limit;
+    final fields = s.skip(3).take(6).toList();
     return Column(children: [
-      // horizontal RPM bar with limit mark
+      // horizontal bar for slot[1] with an optional limit mark
       SizedBox(
         height: 34,
         child: LayoutBuilder(builder: (_, box) {
-          final limitX = box.maxWidth * (c.rpmLimit / c.rpmMax).clamp(0.0, 1.0);
+          final hasLimit = bar.limit.isFinite;
+          final limitX = box.maxWidth * (hasLimit ? (bar.limit / bar.max).clamp(0.0, 1.0) : 0);
           return Stack(children: [
             Container(
                 decoration: BoxDecoration(color: const Color(0xFF111114), borderRadius: BorderRadius.circular(8))),
@@ -512,9 +558,10 @@ class _TrackPanel extends StatelessWidget {
                 ),
               ),
             ),
-            Positioned(left: limitX - 1.5, top: 0, bottom: 0, child: Container(width: 3, color: SD.red)),
+            if (hasLimit)
+              Positioned(left: limitX - 1.5, top: 0, bottom: 0, child: Container(width: 3, color: SD.red)),
             Center(
-              child: Text('${e.rpm} RPM',
+              child: Text('${_val(s[1], e)} ${_label(s[1])}',
                   style: const TextStyle(color: SD.text, fontWeight: FontWeight.w800, letterSpacing: 1)),
             ),
           ]);
@@ -523,27 +570,28 @@ class _TrackPanel extends StatelessWidget {
       const SizedBox(height: 8),
       Expanded(
         child: Row(children: [
-          Expanded(flex: 2, child: _col([_Tile(s[0], e, c), _Tile(s[1], e, c), _Tile(s[2], e, c)])),
+          Expanded(flex: 2, child: _col([for (final id in fields.take(3)) _Tile(id, e, c)])),
           Expanded(
             flex: 4,
             child: Column(children: [
-              Expanded(flex: 4, child: _Fit(_val('speed', e).split('.').first, weight: FontWeight.w900)),
-              const Text('km/h', style: TextStyle(color: SD.textDim, letterSpacing: 2)),
+              Expanded(flex: 4, child: _Fit(_val(s[0], e).split('.').first, weight: FontWeight.w900)),
+              Text(_label(s[0]), style: const TextStyle(color: SD.textDim, letterSpacing: 2)),
               Expanded(
                 flex: 2,
                 child: Row(children: [
-                  const Expanded(
+                  Expanded(
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: Text('MARCHA  ', style: TextStyle(color: SD.textDim, letterSpacing: 2)),
+                      child: Text('${_label(s[2])}  ',
+                          style: const TextStyle(color: SD.textDim, letterSpacing: 2)),
                     ),
                   ),
-                  Expanded(child: _Fit(_gear(e), color: SD.accent, alignment: Alignment.centerLeft)),
+                  Expanded(child: _Fit(_boxText(s[2], e), color: SD.accent, alignment: Alignment.centerLeft)),
                 ]),
               ),
             ]),
           ),
-          Expanded(flex: 2, child: _col([_Tile(s[3], e, c), _Tile(s[4], e, c), _Tile(s[5], e, c)])),
+          Expanded(flex: 2, child: _col([for (final id in fields.skip(3).take(3)) _Tile(id, e, c)])),
         ]),
       ),
     ]);
@@ -578,14 +626,14 @@ class _NightPanel extends StatelessWidget {
       const SizedBox(height: 8),
       Expanded(
         child: Row(children: [
-          Expanded(flex: 4, child: _Fit('${e.rpm}', color: _red, weight: FontWeight.w300)),
+          Expanded(flex: 4, child: _Fit(_val(s[0], e), color: _red, weight: FontWeight.w300)),
           const SizedBox(width: 16),
-          Expanded(child: _Fit(_gear(e), color: _red)),
+          Expanded(child: _Fit(_boxText(s[1], e), color: _red)),
         ]),
       ),
       SizedBox(
         height: 90,
-        child: _row([_Tile(s[0], e, c, tint: _red), _Tile(s[1], e, c, tint: _red), _Tile(s[2], e, c, tint: _red)]),
+        child: _row([for (final id in s.skip(2).take(3)) _Tile(id, e, c, tint: _red)]),
       ),
     ]);
   }

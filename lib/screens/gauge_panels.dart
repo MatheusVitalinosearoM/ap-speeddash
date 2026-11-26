@@ -311,7 +311,41 @@ class _GaugePainter extends CustomPainter {
       o.bottomLabel != bottomLabel;
 }
 
-double _num(String id, EngineData e) => channelById[id]!.read(e) ?? 0;
+
+/// A classic/tech needle dial built from any channel. RPM keeps the tach look
+/// (red zone + SHIFT lamp); other channels become a plain 0..max dial.
+_Gauge _channelDial(String id, EngineData e, DashConfig c, _GaugeStyle style) {
+  final ch = channelById[id]!;
+  if (id == 'rpm') {
+    return _Gauge(
+      value: e.rpm.toDouble(),
+      max: c.rpmMax.toDouble(),
+      redFrom: c.rpmLimit.toDouble(),
+      majorStep: 1000,
+      labelDiv: style == _GaugeStyle.tech ? 1000 : 100,
+      unit: style == _GaugeStyle.tech ? 'x1000 RPM' : 'RPM x100',
+      style: style,
+      shift: e.rpm >= c.rpmLimit,
+      center: style == _GaugeStyle.tech ? (e.rpm / 1000).toStringAsFixed(1) : null,
+    );
+  }
+  final v = (ch.read(e) ?? 0).toDouble();
+  final max = ch.max <= 0 ? 1.0 : ch.max.toDouble();
+  final step = _niceStep(max);
+  final dec = step < 1 ? 1 : 0;
+  return _Gauge(
+    value: v.clamp(0, max).toDouble(),
+    max: max,
+    redFrom: double.infinity,
+    majorStep: step,
+    labelDiv: 1,
+    unit: ch.unit.toUpperCase(),
+    style: style,
+    bottomLabel: style == _GaugeStyle.classic ? ch.label : null,
+    center: style == _GaugeStyle.tech ? v.toStringAsFixed(dec) : null,
+    tickDecimals: dec,
+  );
+}
 
 // ============================================================== Clássico
 
@@ -348,42 +382,21 @@ class _ClassicPanel extends StatelessWidget {
       children: [
         Expanded(
           flex: 5,
-          child: Center(
-            child: _Gauge(
-              value: e.rpm.toDouble(),
-              max: c.rpmMax.toDouble(),
-              redFrom: c.rpmLimit.toDouble(),
-              majorStep: 1000,
-              labelDiv: 100,
-              unit: 'RPM x100',
-              style: _GaugeStyle.classic,
-              shift: e.rpm >= c.rpmLimit,
-            ),
-          ),
+          child: Center(child: _channelDial(s[0], e, c, _GaugeStyle.classic)),
         ),
         Expanded(
           flex: 1,
           child: Column(
             children: [
-              _mini('MARCHA', _gear(e), SD.accent),
-              for (final id in s.take(2))
+              _mini(_label(s[2]), _boxText(s[2], e), SD.accent),
+              for (final id in s.skip(3).take(2))
                 _mini(channelById[id]!.label, _val(id, e), _alert(id, e, c) ?? SD.text),
             ],
           ),
         ),
         Expanded(
           flex: 5,
-          child: Center(
-            child: _Gauge(
-              value: _num('speed', e),
-              max: 260,
-              redFrom: 9999,
-              majorStep: 40,
-              labelDiv: 1,
-              unit: 'KM/H',
-              style: _GaugeStyle.classic,
-            ),
-          ),
+          child: Center(child: _channelDial(s[1], e, c, _GaugeStyle.classic)),
         ),
       ],
     );
@@ -400,25 +413,11 @@ class _TechPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final speed = _num('speed', e);
     return Container(
       decoration: const BoxDecoration(gradient: RadialGradient(radius: 1.2, colors: [Color(0xFF0C141B), Colors.black])),
       child: Row(
         children: [
-          Expanded(
-            flex: 5,
-            child: Center(
-              child: _Gauge(
-                value: speed,
-                max: 260,
-                redFrom: 9999,
-                majorStep: 20,
-                labelDiv: 1,
-                unit: 'KM/H',
-                style: _GaugeStyle.tech,
-              ),
-            ),
-          ),
+          Expanded(flex: 5, child: Center(child: _channelDial(s[0], e, c, _GaugeStyle.tech))),
           // Fixed design size, scaled to the space: never overflows on any phone.
           Expanded(
             flex: 4,
@@ -430,21 +429,7 @@ class _TechPanel extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            flex: 5,
-            child: Center(
-              child: _Gauge(
-                value: e.rpm.toDouble(),
-                max: c.rpmMax.toDouble(),
-                redFrom: c.rpmLimit.toDouble(),
-                majorStep: 1000,
-                labelDiv: 1000,
-                unit: 'x1000 RPM',
-                style: _GaugeStyle.tech,
-                center: (e.rpm / 1000).toStringAsFixed(1),
-              ),
-            ),
-          ),
+          Expanded(flex: 5, child: Center(child: _channelDial(s[1], e, c, _GaugeStyle.tech))),
         ],
       ),
     );
@@ -555,7 +540,7 @@ class _TechCard extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _big(_val('speed', e).split('.').first, 'KM/H'),
+              _big(_val(s[0], e).split('.').first, _label(s[0])),
               const SizedBox(width: 8),
               Container(
                 width: 46,
@@ -566,19 +551,21 @@ class _TechCard extends StatelessWidget {
                   border: Border.all(color: _cyan, width: 2),
                   boxShadow: [BoxShadow(color: _cyan.withValues(alpha: 0.35), blurRadius: 12)],
                 ),
-                child: Text(
-                  _gear(e),
-                  style: const TextStyle(color: _cyan, fontSize: 34, fontWeight: FontWeight.w600),
+                child: FittedBox(
+                  child: Text(
+                    _boxText(s[2], e),
+                    style: const TextStyle(color: _cyan, fontSize: 34, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
-              _big('${e.rpm}', 'RPM'),
+              _big(_val(s[1], e).split('.').first, _label(s[1])),
             ],
           ),
           const Divider(color: Color(0xFF26313D), height: 22),
           Row(
             children: [
-              for (final id in s.take(5)) _cell(channelById[id]!.label, id),
+              for (final id in s.skip(3).take(5)) _cell(channelById[id]!.label, id),
             ],
           ),
           const Spacer(),

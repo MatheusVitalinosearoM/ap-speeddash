@@ -36,7 +36,9 @@ class PanelCustomizeScreen extends StatelessWidget {
                     key: ValueKey('${model.id}-$i-${current[i]}'),
                     initialValue: current[i],
                     isExpanded: true,
-                    decoration: InputDecoration(labelText: 'Campo ${i + 1}', isDense: true),
+                    decoration: InputDecoration(
+                        labelText: i < model.slotLabels.length ? model.slotLabels[i] : 'Campo ${i + 1}',
+                        isDense: true),
                     items: [
                       for (final ch in allChannels)
                         DropdownMenuItem(
@@ -58,7 +60,7 @@ class PanelCustomizeScreen extends StatelessWidget {
                 label: const Text('Abrir em tela cheia'),
               ),
               const SizedBox(height: 8),
-              const Text('RPM, marcha e os relógios grandes são fixos em cada modelo.',
+              const Text('Escolha o que aparece em cada mostrador, inclusive os relógios grandes e a marcha.',
                   style: TextStyle(color: SD.textFaint, fontSize: 12)),
             ]);
           },
