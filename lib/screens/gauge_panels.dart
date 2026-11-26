@@ -15,6 +15,8 @@ class _Gauge extends StatelessWidget {
   final _GaugeStyle style;
   final bool shift;
   final String? center; // big number in the middle (tech style)
+  final String? bottomLabel; // name printed low on the face (e.g. "ÓLEO")
+  final int tickDecimals; // decimals on the number ring (0.5 steps -> 1)
   const _Gauge({
     required this.value,
     required this.max,
@@ -25,6 +27,8 @@ class _Gauge extends StatelessWidget {
     required this.style,
     this.shift = false,
     this.center,
+    this.bottomLabel,
+    this.tickDecimals = 0,
   });
 
   @override
@@ -45,6 +49,8 @@ class _Gauge extends StatelessWidget {
             style: style,
             shift: shift,
             center: center,
+            bottomLabel: bottomLabel,
+            tickDecimals: tickDecimals,
           ),
         ),
       ),
@@ -58,6 +64,8 @@ class _GaugePainter extends CustomPainter {
   final _GaugeStyle style;
   final bool shift;
   final String? center;
+  final String? bottomLabel;
+  final int tickDecimals;
   _GaugePainter({
     required this.value,
     required this.max,
@@ -68,7 +76,15 @@ class _GaugePainter extends CustomPainter {
     required this.style,
     required this.shift,
     required this.center,
+    required this.bottomLabel,
+    required this.tickDecimals,
   });
+
+  String _tickText(double v) {
+    final n = v / labelDiv;
+    final s = n.toStringAsFixed(tickDecimals);
+    return tickDecimals == 0 ? s : s.replaceAll('.', ',');
+  }
 
   static const _start = math.pi * 0.75, _sweep = math.pi * 1.5;
 
@@ -140,23 +156,21 @@ class _GaugePainter extends CustomPainter {
         ..strokeCap = StrokeCap.butt;
       canvas.drawLine(_at(c, a, r * (major ? 0.74 : 0.80)), _at(c, a, r * 0.88), p);
       if (major) {
-        _label(
-          canvas,
-          (v / labelDiv).round().toString(),
-          _at(c, a, r * 0.60),
-          r * 0.13,
-          Colors.white,
-          weight: FontWeight.w800,
-        );
+        _label(canvas, _tickText(v), _at(c, a, r * 0.60), r * 0.12, Colors.white, weight: FontWeight.w800);
       }
     }
 
-    // unit and maker mark
-    _label(canvas, unit, c + Offset(0, r * 0.27), r * 0.07, Colors.white, weight: FontWeight.w800);
-    _label(canvas, 'AP', c + Offset(0, -r * 0.30), r * 0.13, Colors.white, weight: FontWeight.w900);
+    // bottom label + unit (pressure dials) or maker mark + unit (tachometer)
+    if (bottomLabel != null) {
+      _label(canvas, bottomLabel!, c + Offset(0, r * 0.30), r * 0.14, Colors.white, weight: FontWeight.w900);
+      _label(canvas, unit, c + Offset(0, r * 0.47), r * 0.06, const Color(0xFFBFC2C8), weight: FontWeight.w700);
+    } else {
+      _label(canvas, unit, c + Offset(0, r * 0.27), r * 0.07, Colors.white, weight: FontWeight.w800);
+      _label(canvas, 'AP', c + Offset(0, -r * 0.30), r * 0.13, Colors.white, weight: FontWeight.w900);
+    }
 
     // SHIFT window (only on gauges with a red line, i.e. the tachometer)
-    if (redFrom < max) _shiftWindow(canvas, c, r);
+    if (redFrom < max && bottomLabel == null) _shiftWindow(canvas, c, r);
 
     _needle(canvas, c, r);
   }
@@ -289,7 +303,12 @@ class _GaugePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GaugePainter o) =>
-      o.value != value || o.shift != shift || o.center != center || o.max != max || o.redFrom != redFrom;
+      o.value != value ||
+      o.shift != shift ||
+      o.center != center ||
+      o.max != max ||
+      o.redFrom != redFrom ||
+      o.bottomLabel != bottomLabel;
 }
 
 double _num(String id, EngineData e) => channelById[id]!.read(e) ?? 0;
@@ -591,6 +610,75 @@ class _TechCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+// =============================================================== Três relógios
+
+/// A "nice" major-tick step so a 0..max dial has ~8 evenly labelled majors.
+double _niceStep(double max) {
+  const steps = [0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 500, 1000];
+  final target = max / 8;
+  for (final s in steps) {
+    if (s >= target) return s.toDouble();
+  }
+  return steps.last.toDouble();
+}
+
+/// Round black pressure dial built from any channel, used by the triple panel.
+class _PressureGauge extends StatelessWidget {
+  final String id;
+  final EngineData e;
+  const _PressureGauge({required this.id, required this.e});
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = channelById[id]!;
+    final v = ch.read(e) ?? 0;
+    final max = ch.max <= 0 ? 1.0 : ch.max.toDouble();
+    final step = _niceStep(max);
+    // Short name so it does not collide with the bottom numbers.
+    final short = ch.label
+        .replaceAll('PRESSÃO ', '')
+        .replaceAll('TEMP ', 'T.')
+        .replaceAll('PRESSÃO', '');
+    return Column(children: [
+      Expanded(
+        child: _Gauge(
+          value: v.clamp(0, max).toDouble(),
+          max: max,
+          redFrom: double.infinity,
+          majorStep: step,
+          labelDiv: 1,
+          unit: ch.unit.isEmpty ? '' : 'PRESS ${ch.unit}',
+          style: _GaugeStyle.classic,
+          bottomLabel: short,
+          tickDecimals: step < 1 ? 1 : 0,
+        ),
+      ),
+    ]);
+  }
+}
+
+class _TriplePanel extends StatelessWidget {
+  final EngineData e;
+  final DashConfig c;
+  final List<String> s;
+  const _TriplePanel({required this.e, required this.c, required this.s});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        for (final id in s.take(3))
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: _PressureGauge(id: id, e: e),
+            ),
+          ),
+      ],
     );
   }
 }

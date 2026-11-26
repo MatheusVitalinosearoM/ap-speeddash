@@ -46,6 +46,8 @@ final List<PanelModel> panelModels = [
       ['temp', 'tps'], (e, c, s) => _ClassicPanel(e: e, c: c, s: s)),
   PanelModel('tecno', 'Tecnológico', 'Dois relógios digitais com painel central de dados', Icons.blur_circular,
       ['batt', 'fuel', 'lambda', 'oil', 'map'], (e, c, s) => _TechPanel(e: e, c: c, s: s)),
+  PanelModel('triplo', 'Três relógios', 'Três manômetros redondos (óleo, comb., turbo), customizáveis',
+      Icons.speed_outlined, ['oil', 'fuel', 'map'], (e, c, s) => _TriplePanel(e: e, c: c, s: s)),
 ];
 
 const _prefKey = 'fullscreenPanel';
