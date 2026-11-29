@@ -9,6 +9,7 @@ import 'services/analog_inputs.dart';
 import 'services/panel_slots.dart';
 import 'screens/auth/splash_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/hud_screen.dart';
 import 'screens/logs_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/auth_service.dart';
@@ -102,7 +103,7 @@ class _SpeedDashAppState extends State<SpeedDashApp> with WidgetsBindingObserver
 class HomeShell extends StatelessWidget {
   const HomeShell({super.key});
 
-  static const _pages = [DashboardScreen(), LogsScreen(asTab: true), SettingsScreen()];
+  static const _pages = [DashboardScreen(), HudScreen(), LogsScreen(asTab: true), SettingsScreen()];
 
   @override
   Widget build(BuildContext context) {
@@ -116,6 +117,7 @@ class HomeShell extends StatelessWidget {
           onDestinationSelected: (i) => currentTab.value = i,
           destinations: const [
             NavigationDestination(icon: Icon(Icons.speed), label: 'Dashboard'),
+            NavigationDestination(icon: Icon(Icons.dashboard_customize), label: 'HUD'),
             NavigationDestination(icon: Icon(Icons.insert_chart_outlined), label: 'Registros'),
             NavigationDestination(icon: Icon(Icons.settings), label: 'Configurações'),
           ],

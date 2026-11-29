@@ -71,7 +71,7 @@ class _InputCardState extends State<_InputCard> {
   }
 
   void _save() {
-    cfg.name = _name.text.trim().isEmpty ? 'GPIO${AnalogInputs.pins[widget.index]}' : _name.text.trim();
+    cfg.name = _name.text.trim().isEmpty ? 'AUX${widget.index + 1}' : _name.text.trim();
     cfg.vMin = _parse(_vMin.text) ?? cfg.vMin;
     cfg.vMax = _parse(_vMax.text) ?? cfg.vMax;
     cfg.outMin = _parse(_oMin.text) ?? cfg.outMin;
@@ -118,7 +118,9 @@ class _InputCardState extends State<_InputCard> {
       decoration: BoxDecoration(color: SD.surface, borderRadius: BorderRadius.circular(14)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Text('GPIO$pin', style: TextStyle(color: SD.accent, fontWeight: FontWeight.w800)),
+          Text('AUX${widget.index + 1}', style: TextStyle(color: SD.accent, fontWeight: FontWeight.w800)),
+          const SizedBox(width: 6),
+          Text('(GPIO$pin)', style: const TextStyle(color: SD.textFaint, fontSize: 11)),
           const Spacer(),
           // live reading: volts at the pin and scaled value
           ListenableBuilder(

@@ -118,7 +118,7 @@ class SettingsScreen extends StatelessWidget {
               ),
               _Tile(
                 icon: Icons.electrical_services,
-                title: 'Entradas analógicas (GPIO33/34/35)',
+                title: 'Entradas analógicas (AUX1/2/3)',
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AnalogSettingsScreen())),
               ),
               _Tile(

@@ -62,7 +62,7 @@ class AnalogInputs extends ChangeNotifier {
   static const _prefKey = 'analogInputs';
 
   final List<AnalogConfig> inputs = [
-    for (final p in pins) AnalogConfig(name: 'GPIO$p'),
+    for (var i = 0; i < pins.length; i++) AnalogConfig(name: 'AUX${i + 1}'),
   ];
 
   Future<void> init() async {
