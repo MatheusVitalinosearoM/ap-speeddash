@@ -6,7 +6,6 @@ import '../services/panel_slots.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/device_sheet.dart';
-import '../widgets/rec_bar.dart';
 import 'fullscreen_panel.dart';
 import 'panel_customize_screen.dart';
 
@@ -22,25 +21,21 @@ class HudScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([link, DashLayout.instance, PanelSlots.instance]),
       builder: (context, _) => Column(children: [
-        DashHeader(link: link, showRec: true),
+        DashHeader(link: link, showRec: false),
         Expanded(
-          // REC button floats fixed over the tab; the list gets extra bottom
-          // padding so the last card is never hidden behind it.
-          child: Stack(children: [
-            ListView(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 100),
-              // HUD screen = connection bar + previews of the full-screen panels.
-              children: [
-                if (link.isConnected)
-                  _DeviceBar(link: link)
-                else
-                  _ConnectBar(link: link),
-                const SizedBox(height: 14),
-                for (final m in panelModels) _PanelCard(model: m),
-              ],
-            ),
-            const Positioned(right: 20, bottom: 18, child: RecFab()),
-          ]),
+          // No REC button here: log recording lives only on the Dashboard tab.
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            // HUD screen = connection bar + previews of the full-screen panels.
+            children: [
+              if (link.isConnected)
+                _DeviceBar(link: link)
+              else
+                _ConnectBar(link: link),
+              const SizedBox(height: 14),
+              for (final m in panelModels) _PanelCard(model: m),
+            ],
+          ),
         ),
       ]),
     );
