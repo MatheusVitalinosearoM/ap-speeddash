@@ -27,7 +27,7 @@ class SpeedDashLogo extends StatelessWidget {
       const SizedBox(width: 10),
       Text.rich(TextSpan(children: [
         TextSpan(text: 'AP ', style: TextStyle(fontWeight: FontWeight.w800, color: SD.accent)),
-        TextSpan(text: 'Speed', style: TextStyle(fontWeight: FontWeight.w300)),
+        TextSpan(text: 'Speed', style: TextStyle(fontWeight: FontWeight.w500)),
         TextSpan(text: 'Dash', style: TextStyle(fontWeight: FontWeight.w800)),
       ]), style: TextStyle(fontSize: 22, color: SD.text, letterSpacing: 0.5)),
     ]);
