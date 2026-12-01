@@ -30,12 +30,14 @@ class ApLogo extends StatelessWidget {
       Text.rich(
         TextSpan(children: [
           const TextSpan(text: 'Speed', style: TextStyle(fontWeight: FontWeight.w500)),
-          TextSpan(text: 'Dash', style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+          TextSpan(text: 'Dash', style: TextStyle(fontWeight: FontWeight.w700, color: color)),
         ]),
         style: TextStyle(
+          fontFamily: 'Chakra Petch',
+          fontStyle: FontStyle.italic,
           color: Colors.white,
-          fontSize: height * 0.34,
-          letterSpacing: -height * 0.004,
+          fontSize: height * 0.36,
+          letterSpacing: -height * 0.002,
           height: 1.0,
         ),
       ),
