@@ -7,8 +7,9 @@ enum _GaugeStyle { classic, tech }
 
 const _cyan = Color(0xFF2FD8F0);
 
-/// Round gauge with a needle. The needle eases between telemetry updates
-/// (5 per second) so it sweeps like a real instrument instead of jumping.
+/// Round gauge with a needle. The needle eases just enough between telemetry
+/// updates (~20 per second) to look like a real instrument, while staying close
+/// to real time — a short ease, so it tracks the engine with minimal lag.
 class _Gauge extends StatelessWidget {
   final double value, max, redFrom, majorStep, labelDiv;
   final String unit;
@@ -37,7 +38,7 @@ class _Gauge extends StatelessWidget {
       aspectRatio: 1,
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: value.clamp(0, max).toDouble()),
-        duration: const Duration(milliseconds: 180),
+        duration: const Duration(milliseconds: 70),
         builder: (_, v, _) => CustomPaint(
           painter: _GaugePainter(
             value: v,

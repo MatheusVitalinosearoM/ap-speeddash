@@ -103,7 +103,7 @@ class DashLink extends ChangeNotifier {
 
   // App preferences
   bool autoConnect = true;
-  int telemetryMs = 200;
+  int telemetryMs = 50; // 20 Hz: near real-time, smooth gauges
   String? savedAddress;
   String? savedName;
 
@@ -117,7 +117,7 @@ class DashLink extends ChangeNotifier {
   Future<void> init() async {
     final p = await SharedPreferences.getInstance();
     autoConnect = p.getBool('autoConnect') ?? true;
-    telemetryMs = p.getInt('telemetryMs') ?? 200;
+    telemetryMs = p.getInt('telemetryMs') ?? 50;
     savedAddress = p.getString('deviceAddress');
     savedName = p.getString('deviceName');
 
@@ -667,7 +667,7 @@ class DashLink extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     await p.clear();
     autoConnect = true;
-    telemetryMs = 200;
+    telemetryMs = 50;
     savedAddress = null;
     savedName = null;
     log.clear();

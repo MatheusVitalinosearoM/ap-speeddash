@@ -22,6 +22,7 @@
 
 #include "BluetoothSerial.h"
 #include <Preferences.h>
+#include "esp_system.h"      // esp_reset_reason() for the diagnostics log
 #include "Dashboard.h"
 #include "FtCan.h"
 
@@ -84,6 +85,48 @@ String   rxBuffer;
 // Bluetooth callbacks run in the BT task: only set flags there, act in loop().
 volatile bool connEvent    = false;
 volatile bool disconnEvent = false;
+
+// ---------- Diagnostics / health logging ----------
+// These survive a reset (brownout, panic, watchdog) so that, after the Bluetooth link
+// drops in the car, we can see WHY: RTC_NOINIT memory keeps its value across a reset
+// (not across a full power-off), guarded by a magic number.
+RTC_NOINIT_ATTR uint32_t rtcMagic;
+RTC_NOINIT_ATTR uint32_t bootCount;
+RTC_NOINIT_ATTR uint32_t disconnTotal;
+RTC_NOINIT_ATTR uint32_t connTotal;
+RTC_NOINIT_ATTR uint32_t lastUptimeS;   // uptime (s) just before the last reset
+RTC_NOINIT_ATTR uint32_t minHeapEver;
+
+esp_reset_reason_t bootReason;          // why this boot happened
+uint32_t loopMaxDt  = 0;                // longest gap between loop() iterations (ms)
+uint32_t prevLoopMs = 0;
+uint32_t minHeap    = 0xFFFFFFFF;
+uint32_t lastHealth = 0;
+String   lastAddrStr;                   // address of the last phone that connected
+
+const char *resetReasonStr(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_EXT:       return "pino-reset";
+    case ESP_RST_SW:        return "software";
+    case ESP_RST_PANIC:     return "PANIC(crash)";
+    case ESP_RST_INT_WDT:   return "watchdog-int";
+    case ESP_RST_TASK_WDT:  return "watchdog-task";
+    case ESP_RST_WDT:       return "watchdog";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT(queda-tensao)";
+    case ESP_RST_DEEPSLEEP: return "deep-sleep";
+    default:                return "desconhecido";
+  }
+}
+
+String diagLine() {
+  return "DIAG,boots=" + String(bootCount) + ",ultimo_reset=" + resetReasonStr(bootReason) +
+         ",uptime_antes=" + String(lastUptimeS) + "s,conexoes=" + String(connTotal) +
+         ",quedas=" + String(disconnTotal) + ",heap=" + String(ESP.getFreeHeap()) +
+         ",heap_min=" + String(minHeap) +
+         ",heap_min_hist=" + String(minHeapEver == 0xFFFFFFFF ? 0 : minHeapEver) +
+         ",loop_max=" + String(loopMaxDt) + "ms";
+}
 
 // ---------- Persistent settings ----------
 void loadSettings() {
@@ -424,6 +467,13 @@ void handleLine(String msg) {
   if (msg == "/ping") {
     sendToPhone("pong");
 
+  } else if (msg == "/diag") {
+    sendToPhone(diagLine());
+  } else if (msg == "/diag reset") {
+    bootCount = 0; disconnTotal = 0; connTotal = 0;
+    minHeap = 0xFFFFFFFF; minHeapEver = 0xFFFFFFFF; loopMaxDt = 0;
+    sendToPhone("OK diag zerado");
+
   } else if (msg == "/status") {
     sendToPhone("STATUS,uptime=" + String(millis() / 1000) + "s,rx=" + String(rxCount) +
                 ",fonte=" + sourceName() + ",video=" + signalName(videoSignal) +
@@ -443,11 +493,11 @@ void handleLine(String msg) {
     sendToPhone("OK telemetry off");
   } else if (msg.startsWith("/rate ")) {
     long ms = msg.substring(6).toInt();
-    if (ms >= 50 && ms <= 10000) {
+    if (ms >= 10 && ms <= 10000) {
       telemetryPeriod = ms;
       sendToPhone("OK rate " + String(ms) + "ms");
     } else {
-      sendToPhone("ERR rate must be 50-10000 ms");
+      sendToPhone("ERR rate must be 10-10000 ms");
     }
 
   // ----- dashboard data -----
@@ -652,7 +702,7 @@ void handleLine(String msg) {
     sendToPhone("HUD CUSTOM: /hudc | /hudc set canal,col,lin,larg,alt,estilo;... | /hudc reset  (grade 4x4, estilo 0 num 1 barra 2 arco)");
     sendToPhone("CAN: /can | /can status | /can mode 125|250|500|1000 [escuta] | /ft300 on [ms]|off | "
                 "/can dump | /can raw on|off | /can clear");
-    sendToPhone("GERAL: /ping | /status | /tel on|off | /rate <ms> | /calc <expr> | /soma <n...>");
+    sendToPhone("GERAL: /ping | /status | /diag | /diag reset | /tel on|off | /rate <ms> | /calc <expr> | /soma <n...>");
   } else {
     sendToPhone("ECHO," + msg);   // generic data: acknowledge back to the phone
   }
@@ -661,9 +711,20 @@ void handleLine(String msg) {
 // ---------- Setup / loop ----------
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  delay(50);
+  // Boot diagnostics: why did this boot happen, and how many times has it rebooted?
+  bootReason = esp_reset_reason();
+  if (rtcMagic != 0xC0FFEE42) {            // first boot after a real power-on: init counters
+    rtcMagic = 0xC0FFEE42;
+    bootCount = 0; disconnTotal = 0; connTotal = 0; lastUptimeS = 0; minHeapEver = 0xFFFFFFFF;
+  }
+  bootCount++;
+  Serial.printf("\n[BOOT] #%u motivo=%s uptime_antes=%us quedas_total=%u heap_min_hist=%u\n",
+                bootCount, resetReasonStr(bootReason), lastUptimeS, disconnTotal,
+                minHeapEver == 0xFFFFFFFF ? 0 : minHeapEver);
   loadSettings();
 
-  SerialBT.onConnect([](const BTAddress &) { connEvent = true; });
+  SerialBT.onConnect([](const BTAddress &a) { connEvent = true; lastAddrStr = a.toString(true); });
   SerialBT.onDisconnect([](const BTAddress &) { disconnEvent = true; });
   prefs.begin("painel", true);
   btName = prefs.getString("btname", BT_NAME_DEFAULT);
@@ -694,12 +755,39 @@ void setup() {
 }
 
 void loop() {
+  // Loop health: longest gap between iterations and lowest free heap seen (reset each window).
+  uint32_t nowMs = millis();
+  if (prevLoopMs) { uint32_t dt = nowMs - prevLoopMs; if (dt > loopMaxDt) loopMaxDt = dt; }
+  prevLoopMs = nowMs;
+  uint32_t heapNow = ESP.getFreeHeap();
+  if (heapNow < minHeap)     minHeap = heapNow;
+  if (heapNow < minHeapEver) minHeapEver = heapNow;
+
   if (connEvent) {
     connEvent = false;
-    Serial.println("[BT] phone connected");
+    connTotal++;
+    Serial.printf("[BT] CONECTOU #%u addr=%s uptime=%lus heap=%u\n",
+                  connTotal, lastAddrStr.c_str(), (unsigned long)(nowMs / 1000), (unsigned)heapNow);
     sendToPhone("HELLO," + btName + " painel pronto. Envie /help");
   }
-  if (disconnEvent) { disconnEvent = false; Serial.println("[BT] phone disconnected"); }
+  if (disconnEvent) {
+    disconnEvent = false;
+    disconnTotal++;
+    Serial.printf("[BT] CAIU #%u uptime=%lus heap=%u\n",
+                  disconnTotal, (unsigned long)(nowMs / 1000), (unsigned)heapNow);
+  }
+
+  // Health line on Serial every 5 s; also remembers uptime so a later reset can report it.
+  if (nowMs - lastHealth >= 5000) {
+    lastHealth = nowMs;
+    lastUptimeS = nowMs / 1000;
+    Serial.printf("[HEALTH] uptime=%lus heap=%u heap_min=%u loop_max=%ums bt=%s ft=%s frames=%lu quedas=%u\n",
+                  (unsigned long)lastUptimeS, (unsigned)heapNow, (unsigned)minHeap, (unsigned)loopMaxDt,
+                  phoneConnected() ? "on" : "off", ftcan.ecuLive() ? "live" : "no",
+                  (unsigned long)ftcan.frames, (unsigned)disconnTotal);
+    loopMaxDt = 0;
+  }
+
   readAnalogInputs();
 
   // Phone -> ESP32 (non-blocking line assembly)

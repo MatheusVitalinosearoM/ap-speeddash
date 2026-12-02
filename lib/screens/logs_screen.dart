@@ -320,42 +320,7 @@ class _LogDetailScreenState extends State<LogDetailScreen> {
               ]),
             ),
             const SizedBox(height: 14),
-            _ChartCard(
-              title: 'RPM',
-              color: SD.accent,
-              values: data.map((e) => e.rpm.toDouble()).toList(),
-              times: data.map((e) => e.t).toList(),
-              threshold: s.rpmLimit.toDouble(),
-              thresholdLabel: 'shift ${s.rpmLimit}',
-            ),
-            const SizedBox(height: 14),
-            _ChartCard(
-              title: 'TPS %',
-              color: SD.blue,
-              values: data.map((e) => e.tps).toList(),
-              times: data.map((e) => e.t).toList(),
-              fixedMax: 100,
-            ),
-            const SizedBox(height: 14),
-            _ChartCard(
-              title: 'TEMPERATURA °C',
-              color: SD.green,
-              values: data.map((e) => e.temp).toList(),
-              times: data.map((e) => e.t).toList(),
-              threshold: s.tempAlert.toDouble(),
-              thresholdLabel: 'alerta ${s.tempAlert}',
-            ),
-            // Every FuelTech CAN channel recorded in this session gets its own chart
-            for (final (i, key) in canDataKeys.indexed)
-              if (data.any((x) => x.can[key] != null)) ...[
-                const SizedBox(height: 14),
-                _ChartCard(
-                  title: '${channelById[key]?.label ?? key} ${channelById[key]?.unit ?? ''}'.trim(),
-                  color: [SD.yellow, SD.red, SD.blue, SD.green, SD.accent][i % 5],
-                  values: [for (final x in data) if (x.can[key] != null) x.can[key]!],
-                  times: [for (final x in data) if (x.can[key] != null) x.t],
-                ),
-              ],
+            _TelemetryChart(data: data, rpmLimit: s.rpmLimit, tempAlert: s.tempAlert),
             const SizedBox(height: 14),
             SectionCard(
               title: 'SEGUNDO A SEGUNDO',
@@ -420,132 +385,341 @@ class _SampleTable extends StatelessWidget {
   }
 }
 
-// ================================================================= charts
-class _ChartCard extends StatelessWidget {
-  final String title;
+// ================================================================= chart
+/// One interactive chart for the whole session: pick any channels, drag the time
+/// axis to pan, pinch to zoom in/out, double-tap to reset. Each series is
+/// normalised to its own session min/max (shown in the legend) so values with
+/// very different units (RPM, lambda, °C) read clearly on the same plot.
+class _ChartSeries {
+  final String id, label, unit;
+  final int decimals;
   final Color color;
-  final List<double> values;
-  final List<int> times;
-  final double? threshold;
-  final String? thresholdLabel;
-  final double? fixedMax;
-  const _ChartCard({
-    required this.title,
-    required this.color,
-    required this.values,
-    required this.times,
-    this.threshold,
-    this.thresholdLabel,
-    this.fixedMax,
-  });
+  final List<int> t; // seconds since session start
+  final List<double> v; // aligned to t
+  final double min, max;
+  _ChartSeries(this.id, this.label, this.unit, this.decimals, this.color, this.t, this.v, this.min, this.max);
+}
+
+class _TelemetryChart extends StatefulWidget {
+  final List<LogSample> data;
+  final int rpmLimit, tempAlert;
+  const _TelemetryChart({required this.data, required this.rpmLimit, required this.tempAlert});
+
+  @override
+  State<_TelemetryChart> createState() => _TelemetryChartState();
+}
+
+class _TelemetryChartState extends State<_TelemetryChart> {
+  static final _palette = <Color>[
+    SD.accent, SD.blue, SD.green, SD.yellow, SD.red,
+    const Color(0xFFB388FF), const Color(0xFF4DD0E1), const Color(0xFFFF8A65), const Color(0xFFF06292),
+  ];
+  static const _left = 44.0;
+
+  late final List<_ChartSeries> _series;
+  final Set<String> _sel = {};
+  late double _tMax, _viewStart, _viewSpan;
+  double _baseStart = 0, _baseSpan = 0, _baseFocal = 0, _plotW = 1;
+  double? _cursorT; // régua: time (s) under the finger, null = off
+
+  void _setCursor(double dx) {
+    final t = (_viewStart + (dx - _left) / _plotW * _viewSpan).clamp(_viewStart, _viewStart + _viewSpan);
+    setState(() => _cursorT = t);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final data = widget.data;
+    _tMax = math.max(1, data.last.t).toDouble();
+    _viewStart = 0;
+    _viewSpan = _tMax;
+
+    var ci = 0;
+    void add(String id, List<double?> raw) {
+      final t = <int>[];
+      final v = <double>[];
+      for (var i = 0; i < data.length; i++) {
+        final x = raw[i];
+        if (x != null) {
+          t.add(data[i].t);
+          v.add(x);
+        }
+      }
+      if (v.isEmpty) return;
+      final ch = channelById[id];
+      _series.add(_ChartSeries(id, ch?.label ?? id.toUpperCase(), ch?.unit ?? '', ch?.decimals ?? 1,
+          _palette[ci++ % _palette.length], t, v, v.reduce(math.min), v.reduce(math.max)));
+    }
+
+    _series = [];
+    add('rpm', [for (final x in data) x.rpm.toDouble()]);
+    add('tps', [for (final x in data) x.tps]);
+    add('temp', [for (final x in data) x.temp]);
+    for (final k in canDataKeys) {
+      if (data.any((x) => x.can[k] != null)) add(k, [for (final x in data) x.can[k]]);
+    }
+    for (final s in _series.take(3)) {
+      _sel.add(s.id); // start with RPM, TPS, TEMP shown
+    }
+  }
+
+  double get _minSpan => math.max(2.0, _tMax / 600);
+  void _reset() => setState(() {
+        _viewStart = 0;
+        _viewSpan = _tMax;
+        _cursorT = null;
+      });
+
+  void _onScaleStart(ScaleStartDetails d) {
+    _baseStart = _viewStart;
+    _baseSpan = _viewSpan;
+    _baseFocal = d.localFocalPoint.dx;
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails d) {
+    final span = (_baseSpan / d.scale).clamp(_minSpan, _tMax);
+    final frac = ((_baseFocal - _left) / _plotW).clamp(0.0, 1.0);
+    final focalTime = _baseStart + frac * _baseSpan;
+    final dx = d.localFocalPoint.dx - _baseFocal;
+    final panTime = -(dx / _plotW) * span;
+    final maxStart = (_tMax - span).clamp(0.0, _tMax);
+    setState(() {
+      _viewSpan = span;
+      _viewStart = (focalTime - frac * span + panTime).clamp(0.0, maxStart);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SectionCard(
-      title: title,
-      child: SizedBox(
-        height: 150,
-        child: CustomPaint(
-          size: Size.infinite,
-          painter: _LinePainter(values, times, color, threshold, thresholdLabel, fixedMax),
+    final selected = _series.where((s) => _sel.contains(s.id)).toList();
+    final zoom = _tMax / _viewSpan;
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+
+    Widget chart(double h) => LayoutBuilder(builder: (context, c) {
+          _plotW = math.max(1, c.maxWidth - _left);
+          return GestureDetector(
+            onScaleStart: _onScaleStart,
+            onScaleUpdate: _onScaleUpdate,
+            onDoubleTap: _reset,
+            onLongPressStart: (d) => _setCursor(d.localPosition.dx),
+            onLongPressMoveUpdate: (d) => _setCursor(d.localPosition.dx),
+            onLongPressEnd: (_) => setState(() => _cursorT = null),
+            child: SizedBox(
+              height: h,
+              width: c.maxWidth,
+              child: CustomPaint(painter: _MultiPainter(selected, _viewStart, _viewSpan, _cursorT)),
+            ),
+          );
+        });
+
+    final topBar = Row(children: [
+      Expanded(
+        child: Text(
+          _cursorT != null
+              ? 'régua em ${formatClock(_cursorT!.round())} · solte para voltar'
+              : (_viewSpan >= _tMax
+                  ? 'arraste = tempo · pinça = zoom · segure = régua'
+                  : 'zoom ${zoom.toStringAsFixed(1)}× · segure = régua · 2 toques = resetar'),
+          style: TextStyle(color: _cursorT != null ? SD.accent : SD.textFaint, fontSize: 11),
         ),
       ),
+      if (_cursorT == null && _viewSpan < _tMax)
+        TextButton.icon(
+          onPressed: _reset,
+          icon: const Icon(Icons.zoom_out_map, size: 16),
+          label: const Text('Resetar'),
+        ),
+    ]);
+
+    // Each channel is a chip. While the régua is held, a selected chip shows its
+    // live reading INSIDE the button (in place of the name); release restores the name.
+    final chips = Wrap(spacing: 8, runSpacing: 8, children: [
+      for (final s in _series)
+        FilterChip(
+          selected: _sel.contains(s.id),
+          showCheckmark: false,
+          backgroundColor: SD.surfaceHigh,
+          selectedColor: s.color.withValues(alpha: 0.25),
+          side: BorderSide(color: _sel.contains(s.id) ? s.color : SD.outline),
+          label: Text(
+            (_cursorT != null && _sel.contains(s.id)) ? _fmtVal(s, _valueAt(s, _cursorT!)) : s.label,
+            style: TextStyle(
+                color: _sel.contains(s.id) ? s.color : SD.textDim,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+          onSelected: (on) => setState(() {
+            if (on) {
+              _sel.add(s.id);
+            } else {
+              _sel.remove(s.id);
+            }
+          }),
+        ),
+    ]);
+
+    // Bottom legend: always the static names + session mín/máx.
+    Widget legend() {
+      if (selected.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text('Selecione ao menos um canal acima.', style: TextStyle(color: SD.textFaint, fontSize: 12)),
+        );
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final s in selected)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(children: [
+              Container(width: 10, height: 10, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(s.label, style: const TextStyle(color: SD.text, fontSize: 12.5))),
+              Text('mín ${s.min.toStringAsFixed(s.decimals)} · máx ${s.max.toStringAsFixed(s.decimals)} ${s.unit}'.trim(),
+                  style: const TextStyle(
+                      color: SD.textFaint, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
+            ]),
+          ),
+      ]);
+    }
+
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [topBar, const Divider(height: 18), chips, const SizedBox(height: 12), legend()],
+    );
+
+    return SectionCard(
+      title: 'GRÁFICO',
+      // Landscape (phone sideways): chart and stats side by side so the readings
+      // are not squeezed into a thin strip under a short, wide chart.
+      child: landscape
+          ? SizedBox(
+              height: 300,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(flex: 3, child: chart(300)),
+                const SizedBox(width: 16),
+                Expanded(flex: 2, child: SingleChildScrollView(child: controls)),
+              ]),
+            )
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              chart(260),
+              const SizedBox(height: 6),
+              controls,
+            ]),
     );
   }
+
+  String _fmtVal(_ChartSeries s, double? v) =>
+      v == null ? '—' : '${v.toStringAsFixed(s.decimals)}${s.unit.isEmpty ? '' : ' ${s.unit}'}';
 }
 
-class _LinePainter extends CustomPainter {
-  final List<double> v;
-  final List<int> t;
-  final Color color;
-  final double? threshold;
-  final String? thresholdLabel;
-  final double? fixedMax;
-  _LinePainter(this.v, this.t, this.color, this.threshold, this.thresholdLabel, this.fixedMax);
+/// Value of a series at time [t] (seconds), linearly interpolated between the two
+/// neighbouring samples so the régua glides exactly along the drawn line.
+double? _valueAt(_ChartSeries s, double t) {
+  final ts = s.t;
+  if (ts.isEmpty) return null;
+  if (t <= ts.first) return s.v.first;
+  if (t >= ts.last) return s.v.last;
+  var lo = 0, hi = ts.length - 1;
+  while (lo + 1 < hi) {
+    final mid = (lo + hi) >> 1;
+    if (ts[mid] <= t) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  final t0 = ts[lo].toDouble(), t1 = ts[hi].toDouble();
+  if (t1 == t0) return s.v[lo];
+  final f = (t - t0) / (t1 - t0);
+  return s.v[lo] + (s.v[hi] - s.v[lo]) * f;
+}
+
+class _MultiPainter extends CustomPainter {
+  final List<_ChartSeries> series;
+  final double viewStart, viewSpan;
+  final double? cursorT;
+  _MultiPainter(this.series, this.viewStart, this.viewSpan, this.cursorT);
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (v.isEmpty) return;
-    const left = 40.0, bottom = 18.0;
+    const left = 44.0, bottom = 20.0;
     final w = size.width - left, h = size.height - bottom;
-    var maxV = fixedMax ?? v.reduce(math.max);
-    if (threshold != null) maxV = math.max(maxV, threshold! * 1.05);
-    var minV = fixedMax != null ? 0.0 : math.min(0.0, v.reduce(math.min));
-    if (maxV <= minV) maxV = minV + 1;
-    final tMax = math.max(1, t.last);
-
-    double x(int ti) => left + w * ti / tMax;
-    double y(double vi) => h - h * (vi - minV) / (maxV - minV);
-
     final grid = Paint()
       ..color = SD.outline
       ..strokeWidth = 1;
-    final tp = TextPainter(textDirection: TextDirection.ltr);
     for (var i = 0; i <= 4; i++) {
       final gy = h * i / 4;
       canvas.drawLine(Offset(left, gy), Offset(size.width, gy), grid);
-      final val = maxV - (maxV - minV) * i / 4;
-      // axis labels keep decimals when the range is small (lambda, pressures)
-      final span = maxV - minV;
-      final axis = span >= 100 ? val.toStringAsFixed(0) : (span >= 10 ? val.toStringAsFixed(1) : val.toStringAsFixed(2));
-      tp.text = TextSpan(text: axis, style: const TextStyle(color: SD.textFaint, fontSize: 10));
+    }
+    final vgrid = Paint()
+      ..color = SD.outline.withValues(alpha: 0.4)
+      ..strokeWidth = 1;
+    for (var i = 1; i <= 4; i++) {
+      final gx = left + w * i / 4;
+      canvas.drawLine(Offset(gx, 0), Offset(gx, h), vgrid);
+    }
+
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (final frac in [0.0, 0.5, 1.0]) {
+      final tsec = (viewStart + viewSpan * frac).round();
+      tp.text = TextSpan(text: formatClock(tsec), style: const TextStyle(color: SD.textFaint, fontSize: 10));
       tp.layout();
-      tp.paint(canvas, Offset(left - tp.width - 6, gy - tp.height / 2));
-    }
-    // time labels: start / middle / end
-    for (final ti in [0, tMax ~/ 2, tMax]) {
-      tp.text = TextSpan(text: formatClock(ti), style: const TextStyle(color: SD.textFaint, fontSize: 10));
-      tp.layout();
-      final px = (x(ti) - tp.width / 2).clamp(left, size.width - tp.width);
-      tp.paint(canvas, Offset(px, h + 4));
+      final px = (left + w * frac - tp.width / 2).clamp(left, size.width - tp.width);
+      tp.paint(canvas, Offset(px, h + 5));
     }
 
-    if (threshold != null) {
-      final ty = y(threshold!);
-      final dash = Paint()
-        ..color = SD.red.withValues(alpha: 0.7)
-        ..strokeWidth = 1;
-      for (var dx = left; dx < size.width; dx += 8) {
-        canvas.drawLine(Offset(dx, ty), Offset(math.min(dx + 4, size.width), ty), dash);
+    if (series.isEmpty) return;
+    final viewEnd = viewStart + viewSpan;
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(left, 0, w, h));
+    for (final s in series) {
+      final span = s.max - s.min;
+      double x(int t) => left + w * (t - viewStart) / viewSpan;
+      double y(double v) => span <= 0 ? h / 2 : h - h * (v - s.min) / span;
+      final step = math.max(1, s.v.length ~/ math.max(1, w.round()));
+      final path = Path();
+      var started = false;
+      for (var i = 0; i < s.v.length; i += step) {
+        if (s.t[i] < viewStart - viewSpan || s.t[i] > viewEnd + viewSpan) continue;
+        final px = x(s.t[i]), py = y(s.v[i]);
+        if (!started) {
+          path.moveTo(px, py);
+          started = true;
+        } else {
+          path.lineTo(px, py);
+        }
       }
-      if (thresholdLabel != null) {
-        tp.text = TextSpan(text: thresholdLabel, style: const TextStyle(color: SD.red, fontSize: 10));
-        tp.layout();
-        tp.paint(canvas, Offset(size.width - tp.width, ty - tp.height - 2));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = s.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+    // régua: vertical line + a dot on each series at the cursor time
+    if (cursorT != null && cursorT! >= viewStart && cursorT! <= viewEnd) {
+      final cx = left + w * (cursorT! - viewStart) / viewSpan;
+      canvas.drawLine(Offset(cx, 0), Offset(cx, h),
+          Paint()..color = SD.text.withValues(alpha: 0.65)..strokeWidth = 1);
+      for (final s in series) {
+        final v = _valueAt(s, cursorT!);
+        if (v == null) continue;
+        final span = s.max - s.min;
+        final py = span <= 0 ? h / 2 : h - h * (v - s.min) / span;
+        canvas.drawCircle(Offset(cx, py), 4, Paint()..color = s.color);
+        canvas.drawCircle(Offset(cx, py), 4,
+            Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.5);
       }
     }
-
-    // Downsample to ~1 point per pixel for long sessions.
-    final step = math.max(1, v.length ~/ w.round());
-    final path = Path()..moveTo(x(t[0]), y(v[0]));
-    for (var i = step; i < v.length; i += step) {
-      path.lineTo(x(t[i]), y(v[i]));
-    }
-    path.lineTo(x(t.last), y(v.last));
-
-    final fill = Path.from(path)
-      ..lineTo(x(t.last), h)
-      ..lineTo(x(t[0]), h)
-      ..close();
-    canvas.drawPath(
-      fill,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0.02)],
-        ).createShader(Rect.fromLTWH(left, 0, w, h)),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..strokeJoin = StrokeJoin.round,
-    );
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_LinePainter old) => old.v != v || old.color != color;
+  bool shouldRepaint(_MultiPainter old) =>
+      old.viewStart != viewStart || old.viewSpan != viewSpan || old.series != series || old.cursorT != cursorT;
 }

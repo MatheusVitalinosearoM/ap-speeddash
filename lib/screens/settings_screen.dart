@@ -170,8 +170,8 @@ class SettingsScreen extends StatelessWidget {
                   value: link.telemetryMs,
                   dropdownColor: SD.surfaceHigh,
                   underline: const SizedBox(),
-                  items: const [100, 200, 500, 1000]
-                      .map((v) => DropdownMenuItem(value: v, child: Text('$v ms')))
+                  items: const [20, 40, 50, 100, 200, 500, 1000]
+                      .map((v) => DropdownMenuItem(value: v, child: Text('$v ms (${1000 ~/ v} Hz)')))
                       .toList(),
                   onChanged: (v) => v == null ? null : link.setTelemetryMs(v),
                 ),

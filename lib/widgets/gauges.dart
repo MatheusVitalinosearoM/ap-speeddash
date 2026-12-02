@@ -16,7 +16,7 @@ class RpmGauge extends StatelessWidget {
     final shift = rpm >= rpmLimit;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: rpm.toDouble()),
-      duration: const Duration(milliseconds: 180),
+      duration: const Duration(milliseconds: 70),
       curve: Curves.easeOut,
       builder: (context, value, _) => AspectRatio(
         aspectRatio: 1.25,
