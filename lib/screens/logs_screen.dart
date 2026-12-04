@@ -421,10 +421,14 @@ class _TelemetryChartState extends State<_TelemetryChart> {
   late double _tMax, _viewStart, _viewSpan;
   double _baseStart = 0, _baseSpan = 0, _baseFocal = 0, _plotW = 1;
   double? _cursorT; // régua: time (s) under the finger, null = off
+  double? _heldT; // last régua time, kept after release so the bottom legend can show it statically
 
   void _setCursor(double dx) {
     final t = (_viewStart + (dx - _left) / _plotW * _viewSpan).clamp(_viewStart, _viewStart + _viewSpan);
-    setState(() => _cursorT = t);
+    setState(() {
+      _cursorT = t;
+      _heldT = t;
+    });
   }
 
   @override
@@ -469,6 +473,7 @@ class _TelemetryChartState extends State<_TelemetryChart> {
         _viewStart = 0;
         _viewSpan = _tMax;
         _cursorT = null;
+        _heldT = null;
       });
 
   void _onScaleStart(ScaleStartDetails d) {
@@ -560,7 +565,8 @@ class _TelemetryChartState extends State<_TelemetryChart> {
         ),
     ]);
 
-    // Bottom legend: always the static names + session mín/máx.
+    // Bottom legend: static names + session mín/máx. After the régua is released,
+    // the value where it stopped stays here as a static reading (per channel).
     Widget legend() {
       if (selected.isEmpty) {
         return const Padding(
@@ -569,6 +575,12 @@ class _TelemetryChartState extends State<_TelemetryChart> {
         );
       }
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_heldT != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('valor em ${formatClock(_heldT!.round())}',
+                style: const TextStyle(color: SD.textDim, fontSize: 11, fontWeight: FontWeight.w700)),
+          ),
         for (final s in selected)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
@@ -576,6 +588,15 @@ class _TelemetryChartState extends State<_TelemetryChart> {
               Container(width: 10, height: 10, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
               const SizedBox(width: 8),
               Expanded(child: Text(s.label, style: const TextStyle(color: SD.text, fontSize: 12.5))),
+              if (_heldT != null) ...[
+                Text(_fmtVal(s, _valueAt(s, _heldT!)),
+                    style: TextStyle(
+                        color: s.color,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+                const SizedBox(width: 10),
+              ],
               Text('mín ${s.min.toStringAsFixed(s.decimals)} · máx ${s.max.toStringAsFixed(s.decimals)} ${s.unit}'.trim(),
                   style: const TextStyle(
                       color: SD.textFaint, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
