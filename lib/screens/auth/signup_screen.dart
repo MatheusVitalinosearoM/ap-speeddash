@@ -5,6 +5,7 @@ import '../../models/user_profile.dart';
 import '../../services/auth_service.dart';
 import '../../theme.dart';
 import '../../widgets/ap_logo.dart';
+import '../../widgets/onboarding.dart';
 import 'profile_forms.dart';
 
 /// Sign-up in 4 short steps: account, car, ECU, done.
@@ -62,6 +63,7 @@ class _SignupScreenState extends State<SignupScreen> {
       setState(() => _busy = true);
       try {
         await auth.signUp(_profile, _password.text);
+        await OnboardingHost.replay(); // new account -> show the guided tour again
       } on AuthException catch (e) {
         setState(() {
           _busy = false;
