@@ -2,6 +2,7 @@ import 'analog_settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../nav.dart';
 import '../services/dash_link.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -10,6 +11,7 @@ import '../widgets/color_picker.dart';
 import 'terminal_screen.dart';
 import '../services/auth_service.dart';
 import 'auth/profile_screen.dart';
+import '../widgets/onboarding.dart';
 import '../widgets/rename_dash.dart';
 
 const appVersion = '1.9.0';
@@ -109,6 +111,14 @@ class SettingsScreen extends StatelessWidget {
                 icon: Icons.menu_book_outlined,
                 title: 'Manual de instalação',
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InstallManualPage())),
+              ),
+              _Tile(
+                icon: Icons.school_outlined,
+                title: 'Ver tutorial novamente',
+                onTap: () async {
+                  await OnboardingHost.replay();
+                  if (context.mounted) currentTab.value = tabDashboard;
+                },
               ),
               _Tile(
                 icon: Icons.palette_outlined,

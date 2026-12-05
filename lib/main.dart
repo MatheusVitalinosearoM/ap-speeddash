@@ -18,6 +18,7 @@ import 'services/dash_link.dart';
 import 'services/data_logger.dart';
 import 'services/hud_library.dart';
 import 'theme.dart';
+import 'widgets/onboarding.dart';
 import 'widgets/rename_dash.dart';
 
 Future<void> main() async {
@@ -90,7 +91,7 @@ class _SpeedDashAppState extends State<SpeedDashApp> with WidgetsBindingObserver
             return ListenableBuilder(
               listenable: auth,
               builder: (_, _) => (auth.isSignedIn || auth.isGuest)
-                  ? const FirstNamingPrompt(child: HomeShell())
+                  ? const OnboardingHost(child: FirstNamingPrompt(child: HomeShell()))
                   : const LoginScreen(),
             );
           },
