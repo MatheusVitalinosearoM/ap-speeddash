@@ -513,7 +513,8 @@ class _TelemetryChartState extends State<_TelemetryChart> {
             child: SizedBox(
               height: h,
               width: c.maxWidth,
-              child: CustomPaint(painter: _MultiPainter(selected, _viewStart, _viewSpan, _cursorT)),
+              child: CustomPaint(
+                  painter: _MultiPainter(selected, _viewStart, _viewSpan, _cursorT ?? _heldT, _cursorT != null)),
             ),
           );
         });
@@ -661,8 +662,9 @@ double? _valueAt(_ChartSeries s, double t) {
 class _MultiPainter extends CustomPainter {
   final List<_ChartSeries> series;
   final double viewStart, viewSpan;
-  final double? cursorT;
-  _MultiPainter(this.series, this.viewStart, this.viewSpan, this.cursorT);
+  final double? cursorT; // where the marker sits (live finger, or frozen after release)
+  final bool live; // true while the finger is down (brighter line); false = frozen marker
+  _MultiPainter(this.series, this.viewStart, this.viewSpan, this.cursorT, this.live);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -726,7 +728,7 @@ class _MultiPainter extends CustomPainter {
     if (cursorT != null && cursorT! >= viewStart && cursorT! <= viewEnd) {
       final cx = left + w * (cursorT! - viewStart) / viewSpan;
       canvas.drawLine(Offset(cx, 0), Offset(cx, h),
-          Paint()..color = SD.text.withValues(alpha: 0.65)..strokeWidth = 1);
+          Paint()..color = SD.text.withValues(alpha: live ? 0.65 : 0.35)..strokeWidth = 1);
       for (final s in series) {
         final v = _valueAt(s, cursorT!);
         if (v == null) continue;
@@ -742,5 +744,9 @@ class _MultiPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MultiPainter old) =>
-      old.viewStart != viewStart || old.viewSpan != viewSpan || old.series != series || old.cursorT != cursorT;
+      old.viewStart != viewStart ||
+      old.viewSpan != viewSpan ||
+      old.series != series ||
+      old.cursorT != cursorT ||
+      old.live != live;
 }
